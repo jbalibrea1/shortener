@@ -66,31 +66,26 @@ function LinksPage() {
         </Empty>
       ) : (
         <div className="flex flex-col gap-4">
-          <div className="rounded-lg border">
-            <LinksTable
-              caption="Tus enlaces"
-              links={links}
-              actions={(link) => (
-                <>
-                  <LinkQrDialog shortUrl={link.shortUrl} code={link.code} />
-                  <Button variant="ghost" size="icon-sm" asChild>
-                    <Link
-                      to="/dashboard/links/$code"
-                      params={{ code: link.code }}
-                      aria-label={`Estadísticas de ${link.code}`}
-                      title="Estadísticas"
-                    >
-                      <BarChart3Icon aria-hidden="true" />
-                    </Link>
-                  </Button>
-                  <DeleteLinkButton
-                    shortUrl={link.shortUrl}
-                    onConfirm={() => onDelete(link.code)}
-                  />
-                </>
-              )}
-            />
-          </div>
+          <LinksTable
+            caption="Tus enlaces"
+            links={links}
+            actions={(link) => (
+              <>
+                <LinkQrDialog shortUrl={link.shortUrl} code={link.code} />
+                <Button variant="ghost" size="icon-sm" asChild>
+                  <Link
+                    to="/dashboard/links/$code"
+                    params={{ code: link.code }}
+                    aria-label={`Estadísticas de ${link.code}`}
+                    title="Estadísticas"
+                  >
+                    <BarChart3Icon aria-hidden="true" />
+                  </Link>
+                </Button>
+                <DeleteLinkButton shortUrl={link.shortUrl} onConfirm={() => onDelete(link.code)} />
+              </>
+            )}
+          />
           <LoadMoreButton
             hasNextPage={linksQuery.hasNextPage}
             isFetchingNextPage={linksQuery.isFetchingNextPage}

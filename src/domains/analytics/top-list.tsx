@@ -22,28 +22,36 @@ export function TopList({ dimension, entries, totalClicks }: TopListProps) {
       </CardHeader>
       <CardContent>
         {entries.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Sin datos en este periodo.</p>
+          <p className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
+            Sin datos en este periodo.
+          </p>
         ) : (
-          <ol className="flex flex-col gap-2" aria-label={title}>
+          <ol className="flex flex-col gap-1" aria-label={title}>
             {entries.map((entry) => {
               const share = totalClicks > 0 ? Math.round((entry.clicks / totalClicks) * 100) : 0;
               const label = dimensionLabel(dimension, entry.value);
               return (
                 <li
                   key={entry.value}
-                  className="relative flex items-center justify-between gap-2 text-sm"
+                  className="relative flex min-h-8 items-center justify-between gap-2 overflow-hidden rounded-md text-sm"
                 >
                   {/* Share-of-clicks bar behind the row; width is data, not styling. */}
                   <span
-                    className="absolute inset-y-0 left-0 rounded-sm bg-muted"
-                    style={{ width: `${share}%` }}
+                    className="absolute inset-y-0 left-0 rounded-md bg-primary/12 dark:bg-primary/20"
+                    style={{ width: `${Math.max(share, 2)}%` }}
                     aria-hidden="true"
                   />
-                  <span className="relative truncate px-2 py-1" title={label}>
+                  <span className="relative min-w-0 truncate px-2.5" title={label}>
                     {label}
                   </span>
-                  <span className="relative px-2 tabular-nums text-muted-foreground">
-                    {formatNumber(entry.clicks)}
+                  <span className="relative flex shrink-0 items-baseline gap-2 px-2.5 tabular-nums">
+                    <span className="font-medium">{formatNumber(entry.clicks)}</span>
+                    <span
+                      className="w-10 text-right text-xs whitespace-nowrap text-muted-foreground"
+                      aria-hidden="true"
+                    >
+                      {share} %
+                    </span>
                     <span className="sr-only"> clics ({share} %)</span>
                   </span>
                 </li>

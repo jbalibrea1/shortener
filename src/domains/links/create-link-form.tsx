@@ -9,7 +9,7 @@ import {
   normalizeUrlInput,
 } from '@/domains/links/link-form.schema';
 import { type LinkItem, useCreateLink } from '@/domains/links/links.queries';
-import type { UrlRejection } from '@/domains/links/url-safety.shared';
+import type { UrlRejection } from '@/domains/links/url-rules.shared';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage, isRecord } from '@/lib/errors';
 import { typeboxResolver } from '@/lib/typebox-resolver';
@@ -95,20 +95,24 @@ export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: Cr
             autoFocus={autoFocus}
             aria-invalid={urlError ? true : undefined}
             aria-describedby={urlError ? 'create-link-url-error' : undefined}
-            className={cn(isHero && 'h-11 sm:flex-1')}
+            className={cn(isHero && 'h-12 text-base sm:flex-1 md:text-base')}
             {...register('url')}
           />
           <Button
             type="submit"
             size={isHero ? 'lg' : 'default'}
             disabled={createLink.isPending}
-            className={cn(isHero && 'h-11 sm:px-6')}
+            className={cn(isHero && 'h-12 px-6 text-base pointer-coarse:h-12')}
           >
             {createLink.isPending && <Spinner data-icon="inline-start" />}
             Acortar
           </Button>
         </div>
-        {urlError && <FieldError id="create-link-url-error">{urlError}</FieldError>}
+        {urlError && (
+          <FieldError id="create-link-url-error" className={cn(isHero && 'px-1 pb-1 text-left')}>
+            {urlError}
+          </FieldError>
+        )}
       </Field>
     </form>
   );

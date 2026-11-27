@@ -1,6 +1,5 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
-import { SiteHeader } from '@/components/shared/site-header';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AuthLayout, authSwitchLinkClass } from '@/components/shared/auth-layout';
 import { redirectIfSignedIn, validateAuthSearch } from '@/domains/auth/auth-guards';
 import { LoginForm } from '@/domains/auth/login-form';
 
@@ -21,31 +20,23 @@ function LoginPage() {
   };
 
   return (
-    <>
-      <SiteHeader />
-      <main className="flex flex-1 items-center justify-center px-4 py-16">
-        <Card className="w-full max-w-sm">
-          <CardHeader>
-            <CardTitle>
-              <h1>Iniciar sesión</h1>
-            </CardTitle>
-            <CardDescription>Accede para gestionar tus enlaces.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-6">
-            <LoginForm onSuccess={onSuccess} />
-            <p className="text-sm text-muted-foreground">
-              ¿No tienes cuenta?{' '}
-              <Link
-                to="/register"
-                search={redirect ? { redirect } : {}}
-                className="text-foreground underline underline-offset-4"
-              >
-                Regístrate
-              </Link>
-            </p>
-          </CardContent>
-        </Card>
-      </main>
-    </>
+    <AuthLayout
+      title="Iniciar sesión"
+      description="Accede para gestionar tus enlaces."
+      footer={
+        <>
+          ¿No tienes cuenta?{' '}
+          <Link
+            to="/register"
+            search={redirect ? { redirect } : {}}
+            className={authSwitchLinkClass}
+          >
+            Regístrate
+          </Link>
+        </>
+      }
+    >
+      <LoginForm onSuccess={onSuccess} />
+    </AuthLayout>
   );
 }

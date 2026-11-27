@@ -9,7 +9,7 @@ import type { DailyPoint } from '@/domains/analytics/analytics.queries';
 import { formatCompactNumber, formatDay } from '@/lib/format';
 
 const chartConfig = {
-  clicks: { label: 'Clics', color: 'var(--chart-2)' },
+  clicks: { label: 'Clics', color: 'var(--chart-1)' },
 } satisfies ChartConfig;
 
 /** Daily clicks area chart. Default export: loaded with React.lazy so Recharts is its own chunk. */
@@ -19,8 +19,8 @@ export default function ClicksChart({ series }: { series: DailyPoint[] }) {
       <AreaChart data={series} margin={{ left: 0, right: 8, top: 8 }} accessibilityLayer>
         <defs>
           <linearGradient id="fill-clicks" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="var(--color-clicks)" stopOpacity={0.4} />
-            <stop offset="95%" stopColor="var(--color-clicks)" stopOpacity={0.05} />
+            <stop offset="5%" stopColor="var(--color-clicks)" stopOpacity={0.3} />
+            <stop offset="95%" stopColor="var(--color-clicks)" stopOpacity={0.02} />
           </linearGradient>
         </defs>
         <CartesianGrid vertical={false} />
@@ -40,7 +40,7 @@ export default function ClicksChart({ series }: { series: DailyPoint[] }) {
           tickFormatter={(value: number) => formatCompactNumber(value)}
         />
         <ChartTooltip
-          cursor={false}
+          cursor={{ stroke: 'var(--border)' }}
           content={
             <ChartTooltipContent
               indicator="line"
@@ -56,6 +56,7 @@ export default function ClicksChart({ series }: { series: DailyPoint[] }) {
           fill="url(#fill-clicks)"
           stroke="var(--color-clicks)"
           strokeWidth={2}
+          activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--background)' }}
         />
       </AreaChart>
     </ChartContainer>

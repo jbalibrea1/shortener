@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { Link2Icon } from 'lucide-react';
+import { Logo } from '@/components/shared/logo';
 import { ThemeToggle } from '@/components/shared/theme-toggle';
 import { UserMenu } from '@/components/shared/user-menu';
 import { Button } from '@/components/ui/button';
@@ -10,12 +10,12 @@ function HeaderAccount() {
   const { data: session, isPending } = useSession();
 
   // Placeholder of the same width avoids flashing "Entrar" to signed-in users on first load.
-  if (isPending) return <Skeleton className="h-8 w-32" />;
+  if (isPending) return <Skeleton className="h-9 w-32" />;
 
   if (session) {
     return (
       <>
-        <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
+        <Button variant="ghost" asChild className="hidden sm:inline-flex">
           <Link to="/dashboard">Panel</Link>
         </Button>
         <UserMenu user={session.user} />
@@ -25,10 +25,10 @@ function HeaderAccount() {
 
   return (
     <>
-      <Button variant="ghost" size="sm" asChild>
+      <Button variant="ghost" asChild>
         <Link to="/login">Entrar</Link>
       </Button>
-      <Button size="sm" asChild>
+      <Button asChild>
         <Link to="/register">Crear cuenta</Link>
       </Button>
     </>
@@ -37,13 +37,10 @@ function HeaderAccount() {
 
 export function SiteHeader() {
   return (
-    <header className="border-b">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4">
-        <Link to="/" className="flex items-center gap-2 font-semibold">
-          <Link2Icon className="size-5" aria-hidden="true" />
-          Shortener
-        </Link>
-        <nav className="flex items-center gap-2" aria-label="Principal">
+    <header className="sticky top-0 z-20 border-b bg-background/80 backdrop-blur supports-backdrop-filter:bg-background/70">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-4">
+        <Logo />
+        <nav className="flex items-center gap-1 sm:gap-2" aria-label="Principal">
           <HeaderAccount />
           <ThemeToggle />
         </nav>

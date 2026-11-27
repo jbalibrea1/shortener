@@ -39,21 +39,36 @@ export function UserMenu({ user, variant = 'icon', className }: UserMenuProps) {
         <Button
           variant="ghost"
           size={variant === 'icon' ? 'icon' : 'lg'}
-          className={cn(variant === 'full' && 'w-full justify-start', className)}
+          className={cn(
+            variant === 'icon' && 'rounded-full',
+            // Two lines of text: let the button grow instead of clipping into its neighbours.
+            variant === 'full' && 'h-auto min-h-12 w-full justify-start gap-2.5 px-2 py-1.5',
+            className,
+          )}
           aria-label={`Menú de usuario: ${user.name || user.email}`}
         >
-          <Avatar className="size-7">
-            <AvatarFallback className="text-xs">{initials(user)}</AvatarFallback>
+          <Avatar className="size-8">
+            <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
+              {initials(user)}
+            </AvatarFallback>
           </Avatar>
           {variant === 'full' && (
-            <span className="flex min-w-0 flex-col items-start text-left">
-              <span className="truncate text-sm font-medium">{user.name || 'Sin nombre'}</span>
-              <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+            <span className="flex min-w-0 flex-1 flex-col items-start text-left leading-tight">
+              <span className="w-full truncate text-sm font-medium">
+                {user.name || 'Sin nombre'}
+              </span>
+              <span className="w-full truncate text-xs font-normal text-muted-foreground">
+                {user.email}
+              </span>
             </span>
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
+      <DropdownMenuContent
+        side={variant === 'full' ? 'top' : 'bottom'}
+        align={variant === 'full' ? 'start' : 'end'}
+        className="min-w-56"
+      >
         <DropdownMenuLabel className="flex flex-col">
           <span className="truncate">{user.name || 'Sin nombre'}</span>
           <span className="truncate text-xs font-normal text-muted-foreground">{user.email}</span>

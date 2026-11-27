@@ -73,26 +73,22 @@ export function AdminLinksPanel() {
         </Empty>
       ) : (
         <>
-          <div className="rounded-lg border">
-            <LinksTable
-              caption="Todos los enlaces"
-              links={links}
-              extraColumns={[ownerColumn]}
-              actions={(link) => (
-                <>
-                  <LinkQrDialog shortUrl={link.shortUrl} code={link.code} />
-                  <DeleteLinkButton
-                    shortUrl={link.shortUrl}
-                    isPending={deleteLink.isPending && deleteLink.variables === link.code}
-                    detail={
-                      link.owner ? `Pertenece a ${link.owner.email}.` : 'Es un enlace anónimo.'
-                    }
-                    onConfirm={() => onDelete(link.code)}
-                  />
-                </>
-              )}
-            />
-          </div>
+          <LinksTable
+            caption="Todos los enlaces"
+            links={links}
+            extraColumns={[ownerColumn]}
+            actions={(link) => (
+              <>
+                <LinkQrDialog shortUrl={link.shortUrl} code={link.code} />
+                <DeleteLinkButton
+                  shortUrl={link.shortUrl}
+                  isPending={deleteLink.isPending && deleteLink.variables === link.code}
+                  detail={link.owner ? `Pertenece a ${link.owner.email}.` : 'Es un enlace anónimo.'}
+                  onConfirm={() => onDelete(link.code)}
+                />
+              </>
+            )}
+          />
           <LoadMoreButton
             hasNextPage={linksQuery.hasNextPage}
             isFetchingNextPage={linksQuery.isFetchingNextPage}

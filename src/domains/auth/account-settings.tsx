@@ -1,7 +1,9 @@
+import { LockIcon, MailIcon } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { FormError } from '@/components/shared/form-error';
+import { PasswordField } from '@/components/shared/password-field';
 import { TextField } from '@/components/shared/text-field';
 import {
   AlertDialog,
@@ -13,6 +15,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -70,7 +73,7 @@ function SettingsCard({
         <CardContent>
           <FieldGroup className="max-w-md gap-4">{children}</FieldGroup>
         </CardContent>
-        <CardFooter className="justify-end">
+        <CardFooter className="justify-end border-t">
           <Button type="submit" disabled={isPending || disabled}>
             {isPending && <Spinner data-icon="inline-start" />}
             {submitLabel}
@@ -134,15 +137,27 @@ export function EmailCard({ user }: { user: SessionUser }) {
         <CardDescription>Lo usas para iniciar sesión.</CardDescription>
       </CardHeader>
       <CardContent>
-        <FieldGroup className="max-w-md gap-4">
-          <TextField
-            label="Email"
-            type="email"
-            value={user.email}
-            readOnly
-            description="El cambio de email estará disponible cuando se añada la verificación por correo."
-          />
-        </FieldGroup>
+        <div className="flex max-w-md flex-col gap-2">
+          <div className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/50 px-3 py-2.5">
+            <span
+              className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground ring-1 ring-border"
+              aria-hidden="true"
+            >
+              <MailIcon className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1 truncate font-medium" title={user.email}>
+              <span className="sr-only">Email actual: </span>
+              {user.email}
+            </span>
+            <Badge variant="outline" className="shrink-0 gap-1 text-muted-foreground">
+              <LockIcon aria-hidden="true" />
+              <span className="sr-only sm:not-sr-only">No editable</span>
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            El cambio de email estará disponible cuando se añada la verificación por correo.
+          </p>
+        </div>
       </CardContent>
     </Card>
   );
@@ -184,16 +199,14 @@ export function PasswordCard() {
             : null
         }
       />
-      <TextField
+      <PasswordField
         label="Contraseña actual"
-        type="password"
         autoComplete="current-password"
         error={errors.currentPassword?.message}
         {...register('currentPassword')}
       />
-      <TextField
+      <PasswordField
         label="Nueva contraseña"
-        type="password"
         autoComplete="new-password"
         description={`Mínimo ${MIN_PASSWORD_LENGTH} caracteres.`}
         error={errors.newPassword?.message}
@@ -233,10 +246,10 @@ export function DeleteAccountCard() {
   );
 
   return (
-    <Card className="ring-destructive/30">
+    <Card className="ring-destructive/30 dark:ring-destructive/40">
       <CardHeader>
         <CardTitle>
-          <h2>Borrar cuenta</h2>
+          <h2 className="text-destructive">Borrar cuenta</h2>
         </CardTitle>
         <CardDescription>
           Se borrarán tu cuenta, todos tus enlaces y sus estadísticas. No se puede deshacer.
@@ -263,9 +276,8 @@ export function DeleteAccountCard() {
                     : null
                 }
               />
-              <TextField
+              <PasswordField
                 label="Contraseña"
-                type="password"
                 autoComplete="current-password"
                 error={errors.password?.message}
                 {...register('password')}

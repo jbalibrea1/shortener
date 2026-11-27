@@ -1,5 +1,6 @@
 import { useForm } from 'react-hook-form';
 import { FormError } from '@/components/shared/form-error';
+import { PasswordField } from '@/components/shared/password-field';
 import { TextField } from '@/components/shared/text-field';
 import { Button } from '@/components/ui/button';
 import { FieldGroup } from '@/components/ui/field';
@@ -33,9 +34,8 @@ export function LoginForm({ onSuccess }: { onSuccess: () => void }) {
           error={errors.email?.message}
           {...register('email')}
         />
-        <TextField
+        <PasswordField
           label="Contraseña"
-          type="password"
           autoComplete="current-password"
           error={errors.password?.message}
           {...register('password')}
