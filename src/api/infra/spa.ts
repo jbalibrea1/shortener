@@ -45,7 +45,9 @@ export function spaIndexResponse(statusCode: 200 | 404 = 200): Response {
 }
 
 const serveIndex = ({ path, status }: Context) => {
-  if (path === '/api' || path.startsWith('/api/')) return status(404, 'Not Found');
+  if (path === '/api' || path.startsWith('/api/')) {
+    return status(404, { error: 'Not found', code: 'NOT_FOUND' });
+  }
   return spaIndexResponse(200);
 };
 

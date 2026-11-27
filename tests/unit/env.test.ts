@@ -47,6 +47,18 @@ describe('parseEnv', () => {
     expect(issues.join('\n')).not.toContain('not-an-email');
   });
 
+  test('TRUSTED_PROXIES defaults to empty and accepts IPs and CIDRs', () => {
+    expect(parseEnv(validSource).TRUSTED_PROXIES).toBe('');
+    const env = parseEnv({ ...validSource, TRUSTED_PROXIES: '10.0.0.1, 172.16.0.0/12,::1' });
+    expect(env.TRUSTED_PROXIES).toBe('10.0.0.1, 172.16.0.0/12,::1');
+  });
+
+  test('rejects malformed TRUSTED_PROXIES without echoing them', () => {
+    const issues = issuesOf({ ...validSource, TRUSTED_PROXIES: '10.0.0.1,proxy.internal' });
+    expect(issues.some((issue) => issue.startsWith('TRUSTED_PROXIES:'))).toBe(true);
+    expect(issues.join('\n')).not.toContain('proxy.internal');
+  });
+
   test('treats empty strings as missing', () => {
     const issues = issuesOf({ ...validSource, DATABASE_URL: '  ' });
     expect(issues.some((issue) => issue.startsWith('DATABASE_URL:'))).toBe(true);

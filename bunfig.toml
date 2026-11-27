@@ -1,0 +1,3 @@
+[test]
+# Forces test-only env (see the file): unit tests can never reach a real database.
+preload = ["./tests/setup/test-env.ts"]

@@ -1,51 +1,143 @@
-services:
-  front:
-    build:
-      context: ./front/
-      dockerfile: Dockerfile
-      args:
-        - NEXT_PUBLIC_API_URL=<API_URL>
-        - NEXT_PUBLIC_DOMAIN=<DOMAIN>
-    env_file: ./front/.env.production
-    ports:
-      - "3000:3000"
-    deploy:
-      resources:
-        limits:
-          cpus: '0.5'
-          memory: 512M
-    depends_on:
-      back:
-        condition: service_healthy
+# Production stack: app + worker + Postgres + Redis + daily Postgres backups.
+#
+#   docker compose up -d --build                         # start / update
+#   docker compose --profile migrate run --rm migrate    # apply migrations (operator-run)
+#
+# Configuration comes from `.env` next to this file (see .env.example and README.md): it is both
+# the app's env_file and the source of the ${...} values below. Postgres and Redis are only on
+# the internal `backend` network and publish no ports. The app binds to 127.0.0.1 by default so
+# a reverse proxy on the host (Nginx Proxy Manager, Caddy...) or Traefik can front it.
+name: shortener
 
-  back:
-    build:
-      context: ./api/
-      dockerfile: Dockerfile
-    env_file: ./api/.env
-    expose:
-      - 3001
+x-app: &app
+  build:
+    context: .
+    target: runner
+  image: ${SHORTENER_IMAGE:-shortener:latest}
+  restart: unless-stopped
+  env_file: ${APP_ENV_FILE:-.env}
+  environment:
+    NODE_ENV: production
+    # Built from the POSTGRES_* values so the password lives in one place. Use a URL-safe
+    # password (e.g. `openssl rand -hex 24`).
+    DATABASE_URL: postgres://${POSTGRES_USER:-shortener}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-shortener}
+    REDIS_URL: redis://redis:6379
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  networks:
+    - backend
+    # Outbound internet (link metadata) and the published port.
+    - egress
+
+services:
+  app:
+    <<: *app
     ports:
-      - "3001:3001"
-    deploy:
-      resources:
-        limits:
-          cpus: '0.75'
-          memory: 768M
+      - ${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000
+    # Traefik (configured later): join the proxy's external network and add labels, e.g.
+    # networks: [backend, egress, web]
+    # labels:
+    #   - traefik.enable=true
+    #   - traefik.docker.network=web
+    #   - traefik.http.routers.shortener.rule=Host(`sho.rt`)
+    #   - traefik.http.routers.shortener.entrypoints=websecure
+    #   - traefik.http.routers.shortener.tls.certresolver=letsencrypt
+    #   - traefik.http.services.shortener.loadbalancer.server.port=3000
+    # and set TRUSTED_PROXIES to the `web` network subnet (docker network inspect web).
+
+  worker:
+    <<: *app
+    command: [bun, src/worker.ts]
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3001/health"]
-      interval: 10s
+      # The click loop touches this file every ~10 s while it is making progress.
+      test:
+        - CMD-SHELL
+        - test $$(( $$(date +%s) - $$(stat -c %Y /tmp/shortener-worker.heartbeat) )) -lt 60
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  migrate:
+    <<: *app
+    build:
+      context: .
+      target: migrate
+    image: ${SHORTENER_MIGRATE_IMAGE:-shortener-migrate:latest}
+    profiles: [migrate]
+    restart: "no"
+    command: [bun, run, db:migrate]
+    networks: [backend]
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-shortener}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-shortener}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # AOF: the clicks stream and its consumer group survive restarts.
+    command: [redis-server, --appendonly, "yes"]
+    volumes:
+      - redis-data:/data
+    networks: [backend]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pg-backup:
+    image: prodrigestivill/postgres-backup-local:17-alpine-d257e5d
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-shortener}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-shortener}
+      # Compressed plain SQL, restorable into an empty database as any role.
+      POSTGRES_EXTRA_OPTS: -Z1 --no-owner --no-privileges
+      SCHEDULE: ${BACKUP_SCHEDULE:-@daily}
+      BACKUP_KEEP_DAYS: 7
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 0
+      HEALTHCHECK_PORT: 8080
+    volumes:
+      # The container writes as uid 999: `mkdir -p backups && sudo chown -R 999:999 backups`.
+      - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8080/]
+      interval: 1m
       timeout: 5s
       retries: 3
 
-  # mongo:
-  #   image: mongo
-  #   ports:
-  #     - 3456:27017
-  #   environment:
-  #     MONGO_INITDB_ROOT_USERNAME: root
-  #     MONGO_INITDB_ROOT_PASSWORD: example
-  #     MONGO_INITDB_DATABASE: the_database 
-  #   volumes: 
-  #     - ./api/mongo/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js
-  #     - ./api/mongo_data:/data/db
+networks:
+  # No external access: Postgres, Redis and backups only talk to each other and the app.
+  backend:
+    internal: true
+  egress:
+  # web:
+  #   external: true
+
+volumes:
+  postgres-data:
+  redis-data:

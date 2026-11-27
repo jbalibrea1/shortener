@@ -1,0 +1,23 @@
+# Only what the image needs goes into the build context.
+.git
+.github
+node_modules
+dist
+coverage
+backups
+api
+front
+tests
+scratch
+.tanstack
+.vscode
+.idea
+*.log
+.DS_Store
+# Env files (secrets) never enter an image; the template is harmless but unused.
+.env*
+Dockerfile
+docker-compose*.yml
+README.md
+AGENTS.md
+CLAUDE.md

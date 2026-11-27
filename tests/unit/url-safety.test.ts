@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { checkDestinationUrl, isPublicIp } from '@/domains/links/url-safety.shared';
+import { checkDestinationUrl, isPublicIp } from '@/domains/links/url-safety';
 
 const options = { blockedHosts: ['short.example', 'localhost'] };
 

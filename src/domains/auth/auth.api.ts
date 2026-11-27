@@ -9,6 +9,7 @@ import { adminDemotionTarget, LAST_ADMIN_MESSAGE } from '@/domains/auth/admin-gu
 import { ADMIN_ROLE, hasAdminRole } from '@/domains/auth/roles.shared';
 import { listUserLinkCodes } from '@/domains/links/links.api';
 import { invalidateLinkCache } from '@/domains/redirect/redirect.api';
+import { APP_ORIGINS } from '@/lib/app-origins';
 import { CLIENT_IP_HEADER } from '@/lib/client-ip';
 import { isListedEmail, parseEmailList } from '@/lib/email-list';
 import { env } from '@/lib/env';
@@ -17,9 +18,6 @@ import { consumeRateLimit } from '@/lib/redis';
 
 const log = logger.child({ domain: 'auth' });
 const isProduction = env.NODE_ENV === 'production';
-
-// Vite dev server origin: it proxies /api to Elysia without rewriting Origin.
-const DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 
 const ADMIN_EMAILS: ReadonlySet<string> = new Set(parseEmailList(env.ADMIN_EMAILS));
 
@@ -89,7 +87,7 @@ export const auth = betterAuth({
   baseURL: env.BETTER_AUTH_URL,
   basePath: '/api/auth',
   secret: env.BETTER_AUTH_SECRET,
-  trustedOrigins: [env.PUBLIC_BASE_URL, ...(isProduction ? [] : DEV_ORIGINS)],
+  trustedOrigins: [...APP_ORIGINS],
   database: drizzleAdapter(db, {
     provider: 'pg',
     schema: { user, session, account, verification },
@@ -154,7 +152,8 @@ export const auth = betterAuth({
     max: 100,
     customRules: {
       '/sign-in/email': { window: 60, max: 10 },
-      '/sign-up/email': { window: 60 * 60, max: 10 },
+      // Relaxed outside production: E2E runs sign up many users from the same address.
+      '/sign-up/email': isProduction ? { window: 60 * 60, max: 10 } : { window: 60, max: 100 },
       '/change-password': { window: 60, max: 5 },
       '/delete-user': { window: 60, max: 5 },
     },
@@ -175,7 +174,8 @@ export const auth = betterAuth({
     cookiePrefix: 'shortener',
     useSecureCookies: isProduction,
     defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' },
-    // Set by src/api/infra/auth.ts from the socket address, overwriting any client value.
+    // Set by src/api/infra/auth.ts from the resolved client IP (TRUSTED_PROXIES-aware),
+    // overwriting any client value.
     ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
   },
   plugins: [admin({ defaultRole: 'user', adminRoles: [ADMIN_ROLE] })],

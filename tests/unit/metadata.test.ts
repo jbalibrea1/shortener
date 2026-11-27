@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   decodeHtmlEntities,
   fetchPageMetadata,
+  type MetadataFetch,
   parseHtmlMetadata,
+  pinRequest,
   UnsafeTargetError,
 } from '@/domains/links/metadata';
 
@@ -63,14 +65,16 @@ describe('decodeHtmlEntities', () => {
 describe('fetchPageMetadata (SSRF guards)', () => {
   const publicDns = async () => ['93.184.216.34'];
 
-  function fakeFetch(responses: Record<string, () => Response>): typeof fetch {
-    const impl = async (input: string | URL | Request) => {
-      const url = input instanceof Request ? input.url : input.toString();
-      const respond = responses[url];
-      if (!respond) throw new Error(`unexpected fetch ${url}`);
+  /** Keyed by the logical URL: the pinned IP in the URL is swapped back for the Host header. */
+  function fakeFetch(responses: Record<string, () => Response>): MetadataFetch {
+    return async (input, init) => {
+      const logical = new URL(input);
+      const host = new Headers(init.headers).get('host');
+      if (host) logical.host = host;
+      const respond = responses[logical.href];
+      if (!respond) throw new Error(`unexpected fetch ${logical.href}`);
       return respond();
     };
-    return Object.assign(impl, { preconnect: fetch.preconnect });
   }
 
   const html = (body: string, headers: Record<string, string> = {}) =>
@@ -149,5 +153,44 @@ describe('fetchPageMetadata (SSRF guards)', () => {
     });
     expect(result?.title).toHaveLength(200);
     expect(result?.description).toBeNull();
+  });
+});
+
+describe('pinRequest (DNS rebinding)', () => {
+  test('https: connects to the checked IP, keeps Host and verifies the cert for the name', () => {
+    const pinned = pinRequest(new URL('https://Example.com:8443/a?b=1'), '93.184.216.34');
+    expect(pinned.url.href).toBe('https://93.184.216.34:8443/a?b=1');
+    expect(pinned.host).toBe('example.com:8443');
+    expect(pinned.serverName).toBe('example.com');
+  });
+
+  test('http: no SNI, IPv6 addresses are bracketed', () => {
+    const pinned = pinRequest(new URL('http://example.com/x'), '2606:2800:220:1::1');
+    expect(pinned.url.href).toBe('http://[2606:2800:220:1::1]/x');
+    expect(pinned.host).toBe('example.com');
+    expect(pinned.serverName).toBeNull();
+  });
+
+  test('IP-literal URLs are left as they are', () => {
+    const url = new URL('https://93.184.216.34/');
+    expect(pinRequest(url, '93.184.216.34')).toEqual({ url, host: null, serverName: null });
+  });
+
+  test('fetchPageMetadata sends the pinned request', async () => {
+    const calls: { url: string; host: string | null; serverName: string | undefined }[] = [];
+    await fetchPageMetadata('https://example.com/', {
+      resolveHost: async () => ['93.184.216.34'],
+      fetch: async (url, init) => {
+        calls.push({
+          url: url.href,
+          host: new Headers(init.headers).get('host'),
+          serverName: init.tls?.serverName,
+        });
+        return new Response('<title>x</title>', { headers: { 'content-type': 'text/html' } });
+      },
+    });
+    expect(calls).toEqual([
+      { url: 'https://93.184.216.34/', host: 'example.com', serverName: 'example.com' },
+    ]);
   });
 });

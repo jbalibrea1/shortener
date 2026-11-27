@@ -4,8 +4,6 @@
 
 **Shortener** is a URL shortener with click analytics. Anyone can shorten a URL. Registered users manage their links from a dashboard (list, QR, delete) and see per-link stats (clicks per day, countries, browsers, referrers). Core flow: paste a URL → get `https://<domain>/<code>` → each visit is a 302 redirect served from the Redis cache, and the click is recorded asynchronously by the worker.
 
-> Migration in progress: the new app lives at the repo root (`src/`). `api/` (Express + Mongo) and `front/` (Next.js) are the **legacy** version, kept only until the new one reaches parity. Do not modify them and do not port their patterns.
-
 ## Tech Stack
 
 - **Runtime / package manager**: Bun (`bun install`, `bun run`, `bun test`)
@@ -35,7 +33,8 @@ src/
 ├── api/              # Route wiring only (no business logic or schemas here)
 │   ├── public/       # Unauthenticated endpoints (+ GET /:code)
 │   ├── protected/    # Authenticated endpoints (+ admin/)
-│   └── infra/        # Cross-cutting infra (auth, health, spa, error-handler, rate-limit)
+│   └── infra/        # Cross-cutting infra (auth, health, spa, error-handler, rate-limit,
+│                     #   request-log, security-headers, origin-check)
 ├── routes/           # Frontend routes (TanStack Router; routeTree.gen.ts is generated)
 ├── components/
 │   ├── ui/           # Base UI components (shadcn, generated)
@@ -48,7 +47,14 @@ src/
 ├── lib/              # env, redis, logger, api-client (Eden), query-client, utils
 └── styles/
 
-tests/unit/           # Unit tests (bun test)
+tests/
+├── setup/test-env.ts # Preloaded by bunfig.toml: forces test env, unit tests never reach a real DB
+├── unit/             # Unit + route tests via app.handle (no Postgres/Redis)
+└── integration/      # Against real Postgres/Redis (opt-in, writes test data)
+
+Dockerfile            # Multi-stage: runner (app + worker) and migrate targets
+docker-compose.yml    # Production: app, worker, postgres, redis, pg-backup, migrate (profile)
+docker-compose.dev.yml # Dev dependencies only (Postgres + Redis)
 ```
 
 ### Domain File Conventions
@@ -98,6 +104,12 @@ bun run admin:promote <email>                         # Give an existing user th
 # Testing
 bun run test:unit
 bun test tests/unit/env.test.ts                       # A single file
+# Integration (writes test users/links: dev or disposable DB only, migrations applied)
+INTEGRATION_DATABASE_URL=postgres://... INTEGRATION_REDIS_URL=redis://... bun run test:integration
+
+# Production (see README.md)
+docker compose build && docker compose up -d
+docker compose --profile migrate run --rm migrate     # Apply migrations (USER ONLY)
 ```
 
 `ADMIN_EMAILS` only promotes users whose email is **verified**, and email verification is not implemented yet (sign-up creates unverified users, change-email is disabled), so today it has no effect: the first admin is created with `bun run admin:promote <email>`. Once it applies, an admin listed there who is demoted gets the role back at their next sign-in; remove them from the list first.
@@ -213,6 +225,15 @@ await tx
 ### Redirect Hot Path
 
 `GET /:code` must not query Postgres when the code is in the Redis cache, and must never wait on external work (geo-IP, metadata, writing the click). It responds with a 302 and publishes the click to the `clicks` stream without awaiting it. Deleting or modifying a link invalidates `link:{code}` in Redis. Cache fills after a Postgres read use `SET ... NX` (a stale read must never overwrite newer state); invalidation after a committed delete uses a plain `SET` of `__none__`, so it always wins. Redis calls on the request path have a ~100 ms timeout and fail open.
+
+### Client IP, Proxies and Request Security
+
+- The client IP comes **only** from `getClientIp()` in `src/lib/client-ip.ts`. Never read `X-Forwarded-For` (or `server.requestIP`) anywhere else. It trusts `X-Forwarded-For` only when the socket peer is in `TRUSTED_PROXIES` (IPs/CIDRs), and then takes the right-most untrusted hop. Inbound `X-Request-Id` is accepted under the same rule.
+- Global hooks in `src/app.ts`: `requestLog` (request id + one access log line; use `requestLogger(request)` for request-scoped logs), `securityHeaders` (CSP and friends on every response; redirects strip the document-only ones), `originCheck` (state-changing `/api/*` routes outside `/api/auth` reject a foreign `Origin`/`Referer` with `403 BAD_ORIGIN`; cookie-bearing requests without either are rejected too) and `errorHandler` (every error is `{ error, code }`).
+- CSP is `script-src 'self'`: never add inline `<script>` to `index.html` or inline event handlers; load scripts from `public/` instead. `style-src` keeps `'unsafe-inline'` only because Recharts/shadcn chart, Sonner and Radix set inline styles.
+- Rate limits: the `rateLimit: { name, windowSec, ip?, user? }` macro from `src/api/infra/rate-limit.ts` (one Redis round trip, fails open). Authenticated callers are counted per user, anonymous ones per IP. Apply it to new mutation or expensive routes, and add `429: ErrorBody` to the route's `response`.
+- URL rules: `src/domains/links/url-rules.shared.ts` holds the dependency-free constants/types (client-safe); the checks that need `ipaddr.js` live in the server-only `url-safety.ts`.
+- Link metadata scraping (`metadata.ts`) validates every hop and connects to the validated IP (Host header + `tls.serverName` for https), so DNS rebinding cannot reach internal hosts. Keep that pinning if you touch the fetch.
 
 ### Parallel Async Operations
 

@@ -1,6 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import { type Static, t } from 'elysia';
 import { invalidEmailEntries } from '@/lib/email-list';
+import { invalidIpRangeEntries } from '@/lib/ip-ranges';
 
 export const EnvSchema = t.Object({
   NODE_ENV: t.Union([t.Literal('development'), t.Literal('production'), t.Literal('test')], {
@@ -18,6 +19,12 @@ export const EnvSchema = t.Object({
    * and the first admin is created with `bun run admin:promote <email>`.
    */
   ADMIN_EMAILS: t.String({ default: '' }),
+  /**
+   * Comma-separated IPs/CIDRs of the reverse proxies in front of the app (e.g. the Docker network
+   * of Traefik). Only requests whose socket peer is in this list have their X-Forwarded-For and
+   * X-Request-Id believed. Empty (default): the socket peer is the client.
+   */
+  TRUSTED_PROXIES: t.String({ default: '' }),
 });
 
 export type Env = Static<typeof EnvSchema>;
@@ -75,6 +82,11 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   const invalidEmails = invalidEmailEntries(raw.ADMIN_EMAILS ?? '').length;
   if (invalidEmails > 0) {
     issues.set('ADMIN_EMAILS', `${invalidEmails} entries are not valid email addresses`);
+  }
+
+  const invalidProxies = invalidIpRangeEntries(raw.TRUSTED_PROXIES ?? '').length;
+  if (invalidProxies > 0) {
+    issues.set('TRUSTED_PROXIES', `${invalidProxies} entries are not valid IPs or CIDRs`);
   }
 
   // Value.Check doubles as the type guard that narrows `candidate` to Env.

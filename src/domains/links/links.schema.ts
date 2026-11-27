@@ -1,5 +1,5 @@
 import { type Static, t } from 'elysia';
-import { MAX_URL_LENGTH, URL_REJECTIONS } from '@/domains/links/url-safety.shared';
+import { MAX_URL_LENGTH, URL_REJECTIONS } from '@/domains/links/url-rules.shared';
 import { SHORT_CODE_PATTERN } from '@/lib/reserved-paths';
 
 export const DEFAULT_PAGE_SIZE = 20;

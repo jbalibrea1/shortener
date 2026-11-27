@@ -1,5 +1,5 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { isIpLiteral, isPublicIp } from '@/domains/links/url-safety.shared';
+import { isIpLiteral, isPublicIp } from '@/domains/links/url-safety';
 
 export interface PageMetadata {
   title: string | null;
@@ -17,9 +17,12 @@ const USER_AGENT = 'ShortenerBot/1.0 (+link preview)';
 
 export type ResolveHost = (hostname: string) => Promise<string[]>;
 
+/** The slice of Bun's fetch used here (`tls.serverName` is a Bun extension). */
+export type MetadataFetch = (url: URL, init: BunFetchRequestInit) => Promise<Response>;
+
 export interface FetchMetadataOptions {
   resolveHost?: ResolveHost;
-  fetch?: typeof fetch;
+  fetch?: MetadataFetch;
   timeoutMs?: number;
 }
 
@@ -32,8 +35,11 @@ const defaultResolveHost: ResolveHost = async (hostname) => {
   return records.map((record) => record.address);
 };
 
-/** Throws UnsafeTargetError unless every address `url` resolves to is public. */
-async function assertPublicTarget(url: URL, resolveHost: ResolveHost): Promise<void> {
+/**
+ * Throws UnsafeTargetError unless every address `url` resolves to is public; returns the address
+ * to connect to (the one that was checked).
+ */
+async function assertPublicTarget(url: URL, resolveHost: ResolveHost): Promise<string> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new UnsafeTargetError(`Protocol not allowed: ${url.protocol}`);
   }
@@ -41,9 +47,39 @@ async function assertPublicTarget(url: URL, resolveHost: ResolveHost): Promise<v
 
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const addresses = isIpLiteral(host) ? [host] : await resolveHost(host);
-  if (addresses.length === 0 || !addresses.every(isPublicIp)) {
+  const [first] = addresses;
+  if (first === undefined || !addresses.every(isPublicIp)) {
     throw new UnsafeTargetError('Target resolves to a non-public address');
   }
+  return first;
+}
+
+export interface PinnedRequest {
+  /** `url` with its host replaced by the validated IP. */
+  url: URL;
+  /** Original `host[:port]`, sent as the Host header (null when `url` already was an IP). */
+  host: string | null;
+  /** SNI and certificate name for https (null for http or IP URLs). */
+  serverName: string | null;
+}
+
+/**
+ * DNS rebinding defence: connect to the address that passed the check instead of letting fetch()
+ * resolve the name again (a second lookup could return 127.0.0.1). The original name still
+ * travels as the Host header and, for https, as SNI plus the name the certificate is verified
+ * against (Bun's `tls.serverName`), so virtual hosts and TLS validation keep working.
+ */
+export function pinRequest(url: URL, address: string): PinnedRequest {
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  if (isIpLiteral(hostname)) return { url, host: null, serverName: null };
+
+  const pinned = new URL(url);
+  pinned.hostname = address.includes(':') ? `[${address}]` : address;
+  return {
+    url: pinned,
+    host: url.host,
+    serverName: url.protocol === 'https:' ? hostname : null,
+  };
 }
 
 async function readCapped(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<string> {
@@ -72,25 +108,32 @@ async function readCapped(body: ReadableStream<Uint8Array>, maxBytes: number): P
  * and rejected if any address is private/loopback/link-local/metadata, redirects are followed
  * manually (max 3), the whole exchange has a 5 s budget and only text/html up to 1 MB is read.
  *
- * Residual risk: fetch() resolves DNS again after our check (rebinding window). Pinning the
- * socket to the checked address needs a custom connector; tracked for Phase 2.
+ * The connection is pinned to the checked address (pinRequest), so a DNS answer that changes
+ * between the check and the connect (rebinding) cannot redirect it to an internal host.
  */
 export async function fetchPageMetadata(
   rawUrl: string,
   options: FetchMetadataOptions = {},
 ): Promise<PageMetadata | null> {
   const resolveHost = options.resolveHost ?? defaultResolveHost;
-  const doFetch = options.fetch ?? fetch;
+  const doFetch: MetadataFetch = options.fetch ?? fetch;
   const signal = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS);
 
   let url = new URL(rawUrl);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await assertPublicTarget(url, resolveHost);
+    const pinned = pinRequest(url, await assertPublicTarget(url, resolveHost));
 
-    const response = await doFetch(url, {
+    const response = await doFetch(pinned.url, {
       redirect: 'manual',
       signal,
-      headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml' },
+      headers: {
+        'user-agent': USER_AGENT,
+        accept: 'text/html,application/xhtml+xml',
+        ...(pinned.host ? { host: pinned.host } : {}),
+      },
+      ...(pinned.serverName ? { tls: { serverName: pinned.serverName } } : {}),
+      // Never through an env-configured proxy: it would resolve the name itself.
+      proxy: false,
     });
 
     if (response.status >= 300 && response.status < 400) {

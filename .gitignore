@@ -14,3 +14,6 @@ coverage
 
 # misc
 .DS_Store
+
+# production backups (docker-compose.yml pg-backup)
+backups

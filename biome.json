@@ -5,8 +5,6 @@
     "ignoreUnknown": true,
     "includes": [
       "**",
-      "!!api",
-      "!!front",
       "!!dist",
       "!docker-compose.yml",
       "!!src/db/drizzle",

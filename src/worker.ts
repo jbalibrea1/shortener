@@ -1,4 +1,5 @@
-import { hostname } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { RedisClient } from 'bun';
 import { closeDb } from '@/db';
 import { utcDay } from '@/domains/analytics/analytics';
@@ -33,6 +34,13 @@ const ERROR_BACKOFF_MS = 1_000;
 const CLAIM_INTERVAL_MS = 60_000;
 const RETENTION_CHECK_MS = 60 * 60 * 1000;
 const METADATA_BLOCK_SECONDS = '1';
+/**
+ * Touched by the click loop after every successful iteration (at most every HEARTBEAT_MS). The
+ * container healthcheck fails when it gets stale: the worker has no HTTP port to probe, and a
+ * live process stuck on Redis/Postgres errors is not healthy.
+ */
+const HEARTBEAT_FILE = join(tmpdir(), 'shortener-worker.heartbeat');
+const HEARTBEAT_MS = 10_000;
 
 let stopping = false;
 
@@ -101,6 +109,7 @@ async function runClickConsumer(client: RedisClient): Promise<void> {
   let from: '>' | '0' = '0';
   let lastClaim = 0;
   let groupReady = false;
+  let lastHeartbeat = 0;
 
   while (!stopping) {
     try {
@@ -117,6 +126,11 @@ async function runClickConsumer(client: RedisClient): Promise<void> {
       const entries = await readClicks(client, consumer, from);
       if (from === '0' && entries.length === 0) from = '>';
       await processClickEntries(client, entries);
+
+      if (Date.now() - lastHeartbeat >= HEARTBEAT_MS) {
+        lastHeartbeat = Date.now();
+        await Bun.write(HEARTBEAT_FILE, String(lastHeartbeat));
+      }
     } catch (err) {
       log.error('Click batch failed, retrying pending entries', { err });
       // Unacked entries stay in our pending list: re-read them after a pause. The group is

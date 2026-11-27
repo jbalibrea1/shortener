@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+# One image for the web app (default CMD) and the worker (`bun src/worker.ts`). The `migrate`
+# target adds dev dependencies (drizzle-kit) for the one-off migration service.
+ARG BUN_VERSION=1.4.5
+
+FROM oven/bun:${BUN_VERSION}-alpine AS base
+WORKDIR /app
+
+# All dependencies (build + drizzle-kit).
+FROM base AS deps
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+
+# Runtime dependencies only.
+FROM base AS prod-deps
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+FROM deps AS build
+COPY . .
+RUN bun run build
+
+# One-off migrations: `docker compose --profile migrate run --rm migrate` (operator-run).
+FROM deps AS migrate
+ENV NODE_ENV=production
+COPY package.json drizzle.config.ts tsconfig.json ./
+COPY src/db ./src/db
+USER bun
+CMD ["bun", "run", "db:migrate"]
+
+FROM base AS runner
+ENV NODE_ENV=production \
+    PORT=3000
+COPY --from=prod-deps /app/node_modules ./node_modules
+# tsconfig.json is read at runtime by Bun for the `@/` path alias.
+COPY package.json tsconfig.json drizzle.config.ts ./
+COPY src ./src
+COPY scripts ./scripts
+COPY --from=build /app/dist ./dist
+USER bun
+EXPOSE 3000
+# /health checks Postgres and Redis too: 503 (and so unhealthy) when either is down.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/health" || exit 1
+CMD ["bun", "src/server.ts"]

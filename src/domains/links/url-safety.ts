@@ -1,30 +1,7 @@
 import ipaddr from 'ipaddr.js';
+import { MAX_URL_LENGTH, type UrlCheck } from '@/domains/links/url-rules.shared';
 
-export const MAX_URL_LENGTH = 2048;
-
-export const URL_REJECTIONS = [
-  'invalid',
-  'too_long',
-  'protocol',
-  'credentials',
-  'own_domain',
-  'private_address',
-  'local_hostname',
-] as const;
-
-export type UrlRejection = (typeof URL_REJECTIONS)[number];
-
-export type UrlCheck = { ok: true; url: string } | { ok: false; reason: UrlRejection };
-
-export const URL_REJECTION_MESSAGES: Record<UrlRejection, string> = {
-  invalid: 'Enter a valid URL',
-  too_long: `URL must be at most ${MAX_URL_LENGTH} characters`,
-  protocol: 'Only http and https URLs are allowed',
-  credentials: 'URLs with a username or password are not allowed',
-  own_domain: 'Links to this site cannot be shortened',
-  private_address: 'Links to private or local addresses are not allowed',
-  local_hostname: 'Links to local hostnames are not allowed',
-};
+// Server-only (ipaddr.js): the client imports the constants from url-rules.shared.ts.
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 

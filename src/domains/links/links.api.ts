@@ -14,7 +14,8 @@ import type {
 import { DEFAULT_PAGE_SIZE } from '@/domains/links/links.schema';
 import { fetchPageMetadata, type PageMetadata } from '@/domains/links/metadata';
 import { encodeMetadataJob, METADATA_QUEUE, type MetadataJob } from '@/domains/links/metadata-job';
-import { checkDestinationUrl, type UrlRejection } from '@/domains/links/url-safety.shared';
+import type { UrlRejection } from '@/domains/links/url-rules.shared';
+import { checkDestinationUrl } from '@/domains/links/url-safety';
 import { clearLinkCache, invalidateLinkCache } from '@/domains/redirect/redirect.api';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';

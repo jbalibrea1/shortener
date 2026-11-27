@@ -17,7 +17,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "admin:promote": "bun scripts/promote-admin.ts",
-    "test:unit": "bun test tests/unit"
+    "test:unit": "bun test tests/unit",
+    "test:integration": "SHORTENER_TEST_SUITE=integration bun test tests/integration"
   },
   "dependencies": {
     "@elysiajs/eden": "^1.4.9",

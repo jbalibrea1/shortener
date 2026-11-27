@@ -1,7 +1,7 @@
 import { type Static, Type } from '@sinclair/typebox';
 
 /**
- * Client-side presence check only; the server runs the real URL rules (url-safety.shared.ts),
+ * Client-side presence check only; the server runs the real URL rules (url-safety.ts),
  * including the length limit. MAX_URL_LENGTH is not imported on purpose: that module pulls
  * ipaddr.js into the landing bundle.
  */
