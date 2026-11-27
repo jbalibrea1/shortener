@@ -1,12 +1,25 @@
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { SiteHeader } from '@/components/shared/site-header';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { redirectIfSignedIn, validateAuthSearch } from '@/domains/auth/auth-guards';
+import { LoginForm } from '@/domains/auth/login-form';
 
 export const Route = createFileRoute('/login')({
+  validateSearch: validateAuthSearch,
+  beforeLoad: ({ context, search }) => redirectIfSignedIn({ context, redirectTo: search.redirect }),
+  head: () => ({ meta: [{ title: 'Iniciar sesión · Shortener' }] }),
   component: LoginPage,
 });
 
 function LoginPage() {
+  const { redirect } = Route.useSearch();
+  const navigate = useNavigate();
+
+  const onSuccess = () => {
+    if (redirect) void navigate({ href: redirect, replace: true });
+    else void navigate({ to: '/dashboard', replace: true });
+  };
+
   return (
     <>
       <SiteHeader />
@@ -18,11 +31,15 @@ function LoginPage() {
             </CardTitle>
             <CardDescription>Accede para gestionar tus enlaces.</CardDescription>
           </CardHeader>
-          <CardContent className="text-sm text-muted-foreground">
-            {/* Phase 1: react-hook-form + TypeBox resolver, then navigate to ?redirect. */}
-            <p>
+          <CardContent className="flex flex-col gap-6">
+            <LoginForm onSuccess={onSuccess} />
+            <p className="text-sm text-muted-foreground">
               ¿No tienes cuenta?{' '}
-              <Link to="/register" className="text-foreground underline underline-offset-4">
+              <Link
+                to="/register"
+                search={redirect ? { redirect } : {}}
+                className="text-foreground underline underline-offset-4"
+              >
                 Regístrate
               </Link>
             </p>

@@ -5,7 +5,8 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type ProxyOptions } from 'vite';
 import { SHORT_CODE_URL_REGEX_SOURCE } from './src/lib/reserved-paths.ts';
 
-const SERVER_URL = 'http://localhost:3000';
+// Override to point the dev proxy at an Elysia instance on another port.
+const SERVER_URL = process.env.API_PROXY_TARGET ?? 'http://localhost:3000';
 
 const toServer: ProxyOptions = { target: SERVER_URL, changeOrigin: false };
 

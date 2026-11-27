@@ -8,6 +8,9 @@ import type { App } from '@/server';
  */
 export const api = treaty<App>(window.location.origin, {
   fetch: { credentials: 'include' },
+  // Eden revives date-looking strings ("2026-11-27", ISO timestamps) into Date objects by default,
+  // while the inferred types say `string`. Keep the wire format so runtime values match the types.
+  parseDate: false,
 });
 
 /** Non-2xx response from the API, thrown by query/mutation functions so TanStack Query sees it. */
