@@ -37,6 +37,39 @@ bun run worker                             # click / metadata worker, in another
 
 Open http://localhost:5173. Vite proxies `/api`, `/health` and short-code paths to Elysia.
 
+### Demo data (optional)
+
+```bash
+bun run db:seed                  # after db:migrate, on a local database
+bun run db:seed --reset-clicks   # regenerate the clicks of the seeded links
+```
+
+Fills a fresh dev database so the dashboard and admin are not empty: 3 users, 17 links (12 for
+the demo user, 3 for the admin, 2 anonymous, with titles and creation dates over the last 90 days)
+and about 2,400 clicks spread over those 90 days (weekday/weekend pattern, a few spikes, countries,
+browsers, devices and referrers). Clicks go through the worker's own ingestion code, so `clicks`,
+the daily rollups and the link counters are consistent. Afterwards it drops the cached redirects
+(`link:{code}`) of the seeded codes if Redis is reachable.
+
+| Email              | Password        | Role  | Notes                   |
+| ------------------ | --------------- | ----- | ----------------------- |
+| `admin@test.local` | `AdminPass123!` | admin | 3 links                 |
+| `user@test.local`  | `Password123!`  | user  | 12 links, most clicks   |
+| `empty@test.local` | `Password123!`  | user  | no links (empty states) |
+
+Passwords can be changed with `SEED_PASSWORD` / `SEED_ADMIN_PASSWORD`; they only apply to
+accounts the run creates. All three are created with a verified email.
+
+Safety and re-runs:
+
+- Refuses to run with `NODE_ENV=production`, and against any `DATABASE_URL` host other than
+  `localhost`, `127.0.0.1`, `::1`, `postgres` or `db` unless `--force` is passed. It prints the
+  target (`user@host:port/db`, never the password) before writing.
+- Idempotent: existing emails and link codes (`demo001`...`demo012`, `demo101`...`demo103`,
+  `demo201`, `demo202`) are skipped, and clicks are only generated for seeded links that have
+  none. `--reset-clicks` deletes the clicks and rollups of the seeded links only, then generates
+  them again. A seed code already used by another user's link is reported and left alone.
+
 Quality checks:
 
 ```bash

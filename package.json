@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:seed": "bun scripts/seed-dev.ts",
     "admin:promote": "bun scripts/promote-admin.ts",
     "test:unit": "bun test tests/unit",
     "test:integration": "SHORTENER_TEST_SUITE=integration bun test tests/integration"

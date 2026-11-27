@@ -97,6 +97,7 @@ NODE_ENV=production bun run start
 bun run db:generate --name=descriptive-name          # Generate migration from schema changes
 bun run db:generate --name=my-migration --custom     # Empty migration for manual SQL
 bun run db:migrate                                    # Apply migrations (USER ONLY)
+bun run db:seed [--reset-clicks] [--force]            # Demo data in the LOCAL dev DB (USER ONLY)
 
 # Admin bootstrap (USER ONLY: writes to the database in DATABASE_URL)
 bun run admin:promote <email>                         # Give an existing user the admin role
@@ -113,6 +114,8 @@ docker compose --profile migrate run --rm --build migrate   # Apply migrations (
 ```
 
 `ADMIN_EMAILS` only promotes users whose email is **verified**, and email verification is not implemented yet (sign-up creates unverified users, change-email is disabled), so today it has no effect: the first admin is created with `bun run admin:promote <email>`. Once it applies, an admin listed there who is demoted gets the role back at their next sign-in; remove them from the list first.
+
+`bun run db:seed` (`scripts/seed-dev.ts`) writes users, links and clicks to the database in `DATABASE_URL`: agents never run it unless the user approves, except against a throwaway database they started themselves. It refuses `NODE_ENV=production` and non-local hosts without `--force`; seed clicks go through `persistClicks` with stream ids `seed:<code>:<n>`. Credentials and details are in README.md ("Demo data").
 
 Environment: copy `.env.example` to `.env` (Bun loads it automatically). `src/lib/env.ts` validates the environment at startup and exits if anything is missing. To try something out without a `.env`, pass the variables inline on the command line.
 
