@@ -1,0 +1,70 @@
+import { describe, expect, test } from 'bun:test';
+import { EnvValidationError, parseEnv } from '@/lib/env.schema';
+
+const SECRET = 'x'.repeat(32);
+
+const validSource = {
+  DATABASE_URL: 'postgres://shortener:shortener@localhost:5432/shortener',
+  REDIS_URL: 'redis://localhost:6379',
+  BETTER_AUTH_SECRET: SECRET,
+  BETTER_AUTH_URL: 'http://localhost:3000',
+  PUBLIC_BASE_URL: 'http://localhost:3000',
+};
+
+function issuesOf(source: Record<string, string | undefined>): readonly string[] {
+  try {
+    parseEnv(source);
+  } catch (error) {
+    if (error instanceof EnvValidationError) return error.issues;
+    throw error;
+  }
+  throw new Error('Expected parseEnv to throw');
+}
+
+describe('parseEnv', () => {
+  test('applies defaults for NODE_ENV and PORT', () => {
+    const env = parseEnv(validSource);
+    expect(env.NODE_ENV).toBe('development');
+    expect(env.PORT).toBe(3000);
+  });
+
+  test('coerces PORT to a number and ignores unknown keys', () => {
+    const env = parseEnv({ ...validSource, NODE_ENV: 'production', PORT: '8080', OTHER: 'x' });
+    expect(env.PORT).toBe(8080);
+    expect(env.NODE_ENV).toBe('production');
+    expect(env).not.toHaveProperty('OTHER');
+  });
+
+  test('treats empty strings as missing', () => {
+    const issues = issuesOf({ ...validSource, DATABASE_URL: '  ' });
+    expect(issues.some((issue) => issue.startsWith('DATABASE_URL:'))).toBe(true);
+  });
+
+  test.each([
+    ['NODE_ENV', 'staging'],
+    ['PORT', 'abc'],
+    ['PORT', '70000'],
+    ['BETTER_AUTH_SECRET', 'too-short'],
+    ['DATABASE_URL', 'mysql://localhost/db'],
+    ['REDIS_URL', 'not a url'],
+    ['PUBLIC_BASE_URL', 'ftp://example.com'],
+  ])('rejects invalid %s', (key, value) => {
+    const issues = issuesOf({ ...validSource, [key]: value });
+    expect(issues.some((issue) => issue.startsWith(`${key}:`))).toBe(true);
+  });
+
+  test('lists every missing required key without leaking values', () => {
+    const issues = issuesOf({ BETTER_AUTH_SECRET: 'short-secret-value' });
+    const keys = issues.map((issue) => issue.split(':')[0]);
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'DATABASE_URL',
+        'REDIS_URL',
+        'BETTER_AUTH_SECRET',
+        'BETTER_AUTH_URL',
+        'PUBLIC_BASE_URL',
+      ]),
+    );
+    expect(issues.join('\n')).not.toContain('short-secret-value');
+  });
+});

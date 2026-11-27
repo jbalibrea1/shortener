@@ -1,62 +1,279 @@
 # AGENTS.md
 
-Guía para agentes de IA y asistentes de código que trabajen en este repositorio.
+## Project Overview
 
-## Visión general
+**Shortener** is a URL shortener with click analytics. Anyone can shorten a URL. Registered users manage their links from a dashboard (list, QR, delete) and see per-link stats (clicks per day, countries, browsers, referrers). Core flow: paste a URL → get `https://<domain>/<code>` → each visit is a 302 redirect served from the Redis cache, and the click is recorded asynchronously by the worker.
 
-Acortador de URLs con dos paquetes independientes. No hay un workspace raíz: cada uno tiene su propio `package.json`, su lockfile de pnpm y su Dockerfile.
+> Migration in progress: the new app lives at the repo root (`src/`). `api/` (Express + Mongo) and `front/` (Next.js) are the **legacy** version, kept only until the new one reaches parity. Do not modify them and do not port their patterns.
 
-- `api/`: Express 5 + Mongoose + TypeScript (Node 22). Expone `/api/v1/*` y `/health`.
-- `front/`: Next.js 15 (App Router, Turbopack) + React 19 + NextAuth v5 (beta) + Tailwind v4 + shadcn/ui.
+## Tech Stack
 
-No hay servicio de MongoDB en los compose (está comentado). La API se conecta a una MongoDB externa definida en `MONGODB_URI`.
+- **Runtime / package manager**: Bun (`bun install`, `bun run`, `bun test`)
+- **Frontend**: Vite, React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS v4, shadcn/ui (Radix)
+- **Backend**: Elysia on Bun, with end-to-end types to the client via Eden Treaty
+- **Database**: PostgreSQL, Drizzle ORM (`drizzle-orm/bun-sql`, `casing: 'snake_case'`)
+- **Cache / queue**: Redis (Bun's built-in `RedisClient`): redirect cache, `clicks` stream, rate limit
+- **Auth**: Better Auth (httpOnly cookie sessions, email + password, `admin` plugin)
+- **Validation**: TypeBox only (`t` from `elysia`, `Value` from `@sinclair/typebox/value`). Do not use Zod.
+- **Lint / format**: Biome
 
-## Comandos
+## Architecture
 
-Los comandos se ejecutan dentro de `api/` o de `front/`, siempre con pnpm.
+A single app on a single domain:
 
-```bash
-# API
-pnpm dev                # ts-node-dev con recarga y tsconfig-paths
-pnpm build              # tsc -> build/
-pnpm start              # node build/index.js
-pnpm lint               # eslint
-pnpm seed:analytics     # ESCRIBE en la BD: pedir permiso antes de ejecutarlo
+- `src/app.ts` builds the Elysia app without `listen`, so it can be tested with `app.handle(new Request(...))`.
+- `src/server.ts` starts it, handles graceful shutdown and exports `type App` for Eden.
+- In production Elysia serves `dist/` (the Vite build) with an SPA fallback (`src/api/infra/spa.ts`), plus `/api/*`, `/health` and `/:code` (the redirect).
+- In dev, Vite (`:5173`) proxies `/api`, `/health` and paths shaped like a short code to Elysia (`:3000`). The list of reserved paths that can never be codes lives in `src/lib/reserved-paths.ts`.
+- `src/worker.ts` is a separate process (same image) that consumes the click stream, scrapes link metadata and runs click retention.
 
-# Front
-pnpm dev                # next dev --turbopack (puerto 3000)
-pnpm build / pnpm start
-pnpm lint               # next lint
+## Project Structure
 
-# Stack completo con Docker (desde la raíz)
-docker compose -f docker-compose.dev.yml up   # dev con volúmenes montados (front lee .env.local)
-docker compose up --build -d                  # prod (front lee .env.production)
+```text
+src/
+├── app.ts / server.ts / worker.ts / main.tsx
+├── api/              # Route wiring only (no business logic or schemas here)
+│   ├── public/       # Unauthenticated endpoints (+ GET /:code)
+│   ├── protected/    # Authenticated endpoints (+ admin/)
+│   └── infra/        # Cross-cutting infra (auth, health, spa, error-handler, rate-limit)
+├── routes/           # Frontend routes (TanStack Router; routeTree.gen.ts is generated)
+├── components/
+│   ├── ui/           # Base UI components (shadcn, generated)
+│   └── shared/       # Reusable app components
+├── db/
+│   ├── schema.ts     # Database schema (snake_case)
+│   └── drizzle/      # Generated migrations
+├── domains/          # Business logic grouped by domain: auth, links, redirect, analytics
+├── hooks/            # Shared React hooks
+├── lib/              # env, redis, logger, api-client (Eden), query-client, utils
+└── styles/
+
+tests/unit/           # Unit tests (bun test)
 ```
 
-Los dos paquetes tienen también Biome 2.1.1 (`biome.json`) como formateador y linter: `pnpm biome check src`. En el front, Biome ignora `src/components/ui/**` porque son componentes generados por shadcn.
+### Domain File Conventions
 
-**No hay tests.** En la API, `pnpm test` es un placeholder que termina con error, y el front no tiene script de test.
+Each directory in `src/domains/` owns all code for that domain (business logic, schemas, UI components and API handlers):
 
-## Arquitectura de la API (`api/src`)
+| Suffix         | Meaning                            | Example                     |
+| -------------- | ---------------------------------- | --------------------------- |
+| `*.shared.ts`  | Imported by both server and client | `link-url.shared.ts`        |
+| `*.schema.ts`  | Validation schemas & types         | `links.schema.ts`           |
+| `*.api.ts`     | Server-only API logic              | `links.api.ts`              |
+| `*.tsx`        | React components (client-only)     | `links-table.tsx`           |
+| `*.ts` (plain) | Domain-internal logic              | `link-code.ts`              |
 
-- Arranque: `index.ts` registra `module-alias` (el alias `@` apunta a `src`) y llama a `app.listen`. `app.ts` monta CORS, helmet, morgan, la conexión a la BD, `/api` y `/health`. Los imports usan siempre `@/...`.
-- Configuración: `config/index.ts` valida `process.env` con zod al arrancar. Si falta una variable, la API no arranca. Son obligatorias `SECRET`, `REFRESH_SECRET` y `MONGODB_URI`. La URI de Mongo se elige según `NODE_ENV`: `MONGODB_URI`, `MONGODB_URI_PROD` o `MONGODB_URI_TEST`.
-- Capas en `api/v1/`: `routes` → `middleware` (validación con zod, `authenticate`, `requireRole`) → `controllers` → `services` → `models` (Mongoose: `User`, `ShortURL`, `Analytics`).
-- Carga dinámica de rutas: `api/v1/routes/index.ts` lee su propio directorio e importa cada fichero. El nombre del fichero es la ruta de montaje: `urls.ts` queda en `/api/v1/urls`. Para crear un endpoint nuevo basta con añadir un fichero en `routes/`, sin registrarlo en ningún sitio.
-- Errores: los controllers y services lanzan subclases de `AppError` (`utils/errors.ts`), que llevan su `status`. Express 5 propaga solo los rechazos de las funciones async, así que los controllers no usan try/catch. `middleware/errorHandler.ts` traduce los errores de Mongoose, JWT y `AppError` a respuestas HTTP.
-- Respuestas: se usa siempre `successResponse` / `errorResponse` de `utils/responses.ts`. El payload va dentro de `data`, y por eso el front lee `res.data.data`.
-- Autenticación: JWT de acceso más refresh token (`utils/token.ts`), con rutas `/auth/login|register|me|logout|refreshToken`. Los roles son `user` y `admin`. Crear una URL (`POST /urls`) funciona sin autenticar: si llega un token, la URL se asocia al usuario.
-- Redirección: `GET /api/v1/redirect/:shortCode` resuelve la URL, registra la analítica (geo por IP y user-agent en `utils/metrics.ts`) y redirige. Si el código no existe, sirve `static/notfound.html`. Los códigos cortos se generan con nanoid, con reintentos si hay colisión, dentro de una transacción de Mongoose.
+`src/api/` contains **only route wiring**: endpoint files that import from `src/domains/`. Keep business logic and schemas out of route files.
 
-## Arquitectura del front (`front/src`)
+The client never imports server code. It only uses `import type { App } from '@/server'` for Eden, and `*.shared.ts` / `*.schema.ts` files that do not import server modules.
 
-- Grupos de rutas: `(app)` contiene las páginas públicas (home, login, register, about) y `(dashboard)/dashboard` el área privada (crear, analytics). `app/[short]/page.tsx` redirige `dominio/<code>` a `${NEXT_PUBLIC_API_URL}/redirect/<code>`.
-- Autenticación con NextAuth v5 y Credentials repartida en dos ficheros:
-  - `auth.config.ts` es compatible con edge y lo usa `middleware.ts`. Contiene el callback `authorized`, que protege `/dashboard`, y los callbacks `jwt`/`session`. El callback `jwt` refresca el access token llamando a `/auth/refreshToken` con `fetch` nativo; no usa axios porque tiene que funcionar en el runtime edge. Si falla, deja `session.error = 'RefreshTokenError'`.
-  - `auth.ts` añade el provider, que llama a `POST /auth/login` de la API. Se importa desde `@/auth`.
-- Para llamar a la API se usa `lib/axios.ts`, y las rutas protegidas añaden `Authorization: Bearer ${session.accessToken}`. La base URL es `API_URL` en el servidor y `NEXT_PUBLIC_API_URL` en el cliente.- UI: los primitivos de shadcn están en `components/ui`. Los componentes propios se reparten en `components/{features,forms,layout,navigation,common,charts,providers}`. Los formularios usan react-hook-form con zod (`src/schemas`). Para obtener datos se usa SWR y para las gráficas Recharts.
-- `next.config.ts` usa `output: 'standalone'`, que es lo que necesita el Dockerfile de producción.
+## Commands
 
-## Puertos y entorno
+Bun may not be on your `PATH`. If it isn't: `export PATH="$HOME/.bun/bin:$PATH"`.
 
-En Docker, la API escucha en el 3001 y el front en el 3000. Si no se define `PORT`, la API usa por defecto el 3000, que choca con el del front cuando se ejecutan los dos en local fuera de Docker. Las plantillas de variables de entorno son `api/.env.example` y `front/.env.example`.
+```bash
+# Infra (Postgres + Redis). If 5432 is taken: POSTGRES_PORT=5434 docker compose -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml up -d
+
+# Development (Elysia :3000 + Vite :5173 in parallel)
+bun run dev
+bun run worker                 # click stream consumer (separate process)
+
+# Quality (run after every coding task)
+bun run lint && bun run format
+bun run typecheck
+
+# Build / production
+bun run build                  # vite build -> dist/
+NODE_ENV=production bun run start
+
+# Database
+bun run db:generate --name=descriptive-name          # Generate migration from schema changes
+bun run db:generate --name=my-migration --custom     # Empty migration for manual SQL
+bun run db:migrate                                    # Apply migrations (USER ONLY)
+
+# Testing
+bun run test:unit
+bun test tests/unit/env.test.ts                       # A single file
+```
+
+Environment: copy `.env.example` to `.env` (Bun loads it automatically). `src/lib/env.ts` validates the environment at startup and exits if anything is missing. To try something out without a `.env`, pass the variables inline on the command line.
+
+## Critical Rules & Best Practices
+
+### NEVER Touch `.env` Files
+
+Never create, modify or delete `.env` or its variants with secrets. `.env.example` is the template and can be edited. If a variable is missing, tell the user what to add.
+
+### NEVER Run Destructive Commands Without Explicit Approval
+
+Before running any of the following, explain what will be lost or changed, ask for explicit confirmation, and wait for user approval:
+
+- `git checkout -- .` / `git restore .` (discards uncommitted work)
+- `git reset --hard` (discards commits and changes)
+- `git clean -fd` (deletes untracked files)
+- `git stash` (can hide WIP and cause lost changes)
+- Global autofixers across the entire codebase (e.g. `bunx biome check --write .`)
+
+### NEVER Run Migrations or Write to a Database Autonomously
+
+You may generate migration files (`bun run db:generate`), but **never apply them** (`db:migrate`, `drizzle-kit push`). Migrations are always executed manually by the user. The same goes for seeds, scripts that write to the database, and `INSERT/UPDATE/DELETE/DROP/ALTER`, including on the local database. Read-only queries are allowed.
+
+- For custom SQL migrations (triggers, functions, data transforms), always use `bun run db:generate --name=my-migration --custom`. Never create migration files manually.
+
+### Don't Touch Unrelated Files
+
+Never modify files unrelated to the current task. Leave pre-existing lint or type errors in other files untouched.
+
+### shadcn Components
+
+`bunx shadcn add <component>` installs the `cn` package and imports it from `"cn"`. After every `add`, point the imports at `@/lib/utils` and run `bun remove cn`. Likewise, do not add `next-themes`: the theme is handled by `@/hooks/use-theme`.
+
+### Imports & Re-exports
+
+Never re-export types or values "for backward compatibility". When moving code, update all imports to point directly to the new source.
+
+```typescript
+// DON'T: Re-export from another file
+export { LinkSchema, type Link } from './links.schema'; // WRONG!
+
+// DO: Import directly from the source
+import { LinkSchema, type Link } from '@/domains/links/links.schema';
+```
+
+#### Avoid Barrel File Imports
+
+Import directly from source files instead of barrel files (`index.js` re-exports) to avoid loading entire libraries. Affected: `lodash`, `date-fns`, `@radix-ui/*`.
+
+**Exception**: `lucide-react`. Use barrel imports (`from 'lucide-react'`): direct imports lack TypeScript declarations and cause `TS7016` errors.
+
+### Type Safety
+
+```typescript
+// DON'T: Mix validation libraries
+import { z } from 'zod'; // WRONG! This project uses TypeBox
+
+// DO: Use the project's single validation library
+import { t } from 'elysia';
+
+// NEVER: Use `as any` or unsafe `as Type` assertions to bypass type checking
+const response = await (api as any).links.get(); // FORBIDDEN!
+return response.data as SomeType; // FORBIDDEN!
+
+// DO: Define explicit interfaces and transform data cleanly
+interface LinkItem {
+  code: string;
+  url: string;
+}
+
+async function fetchLinks(): Promise<LinkItem[]> {
+  const response = await api.api.links.get();
+  if (response.error) throw response.error;
+
+  return response.data.items.map((item) => ({ code: item.code, url: item.url }));
+}
+```
+
+**API types flow automatically** from routes registered in `src/app.ts` through `type App` and Eden. Never claim they "need regeneration". If types are wrong, check the route registration.
+
+### Database Transactions
+
+```typescript
+// DON'T: Use root `db` inside a transaction
+await db.transaction(async (tx) => {
+  await db.insert(clicks).values(...); // WRONG! Runs outside the transaction
+});
+
+// DO: Pass and use `tx` everywhere inside the transaction
+await db.transaction(async (tx) => {
+  await tx.insert(clicks).values(...);
+  await incrementLinkCounters(tx, ...);
+});
+```
+
+### Counters: Atomic Increments or `FOR UPDATE`
+
+Counters (`links.total_clicks`, `link_daily_*`) are updated with atomic increments (`set({ totalClicks: sql\`${links.totalClicks} + ${n}\` })` or `ON CONFLICT DO UPDATE SET clicks = clicks + excluded.clicks`), never read-then-write.
+
+If a `SELECT` of a mutable row is truly followed by an `UPDATE`/`DELETE` based on what was read, lock it with `.for('update')` inside a transaction:
+
+```typescript
+const [record] = await tx.select().from(user).where(eq(user.id, id)).for('update');
+await tx.update(user).set({ role: nextRole(record) }).where(eq(user.id, id));
+```
+
+### Redirect Hot Path
+
+`GET /:code` must not query Postgres when the code is in the Redis cache, and must never wait on external work (geo-IP, metadata, writing the click). It responds with a 302 and publishes the click to the `clicks` stream without awaiting it. Deleting or modifying a link invalidates `link:{code}` in Redis.
+
+### Parallel Async Operations
+
+When async operations have no interdependencies, run them concurrently with `Promise.all()`:
+
+```typescript
+const [stats, topCountries, topReferrers] = await Promise.all([
+  getDailyStats(linkId, days),
+  getTopDim(linkId, 'country', days),
+  getTopDim(linkId, 'referrer', days),
+]);
+```
+
+### UI Styling
+
+- Base components always come from `@/components/ui` (shadcn); do not restyle primitives ad hoc. App components go in `components/shared` or in their domain.
+- Spacing and sizes use only Tailwind's scale and the theme tokens (`bg-background`, `text-muted-foreground`, etc.); no hardcoded colors. Everything must work in light and dark mode.
+- Async action buttons are disabled and show a spinner while the mutation is pending (`isPending` from TanStack Query); destructive actions ask for confirmation with `AlertDialog`.
+
+## API Development
+
+**Route Pattern**:
+
+```typescript
+// src/api/protected/links/delete-link.ts
+import { Elysia, t } from 'elysia';
+import { deleteUserLink } from '@/domains/links/links.api';
+import { authPlugin } from '@/api/infra/auth';
+
+export const deleteLinkRoute = new Elysia().use(authPlugin).delete(
+  '/links/:code',
+  async ({ user, params, status }) => {
+    const deleted = await deleteUserLink(user.id, params.code);
+    if (!deleted) return status(404, { error: 'Link not found' });
+    return { success: true };
+  },
+  {
+    auth: true,
+    params: t.Object({ code: t.String({ pattern: '^[A-Za-z0-9_-]{4,16}$' }) }),
+    response: {
+      200: t.Object({ success: t.Boolean() }),
+      404: t.Object({ error: t.String() }),
+    },
+  },
+);
+```
+
+**Register Route**:
+
+```typescript
+// In src/api/protected/links/index.ts
+import { Elysia } from 'elysia';
+import { deleteLinkRoute } from './delete-link';
+
+export const linksProtectedRoutes = new Elysia().use(deleteLinkRoute);
+```
+
+Then add it in `src/api/protected/index.ts`, which `src/app.ts` mounts under `/api`.
+
+## Database Workflow
+
+1. Modify `src/db/schema.ts`
+2. Run `bun run db:generate --name=descriptive-name`
+3. Review generated SQL in `src/db/drizzle/`
+4. **User runs** `bun run db:migrate` locally to verify
+5. Commit schema + migration files
+
+## Git
+
+- Never mention "claude" in branch names or commit messages.
+- Always quote paths containing brackets or `$` in shell commands: `"src/routes/dashboard/links/\$code.tsx"`.
+- Worktrees do not share `node_modules`: run `bun install` in each one.

@@ -1,38 +1,41 @@
+# Dev dependencies only: run the app on the host with `bun run dev`.
+# Host ports bind to 127.0.0.1 and can be overridden with POSTGRES_PORT / REDIS_PORT.
+name: shortener-dev
+
 services:
-  front:
-    container_name: shortener-front-dev
-    image: shortener-front-dev
-    build:
-      context: ./front
-      dockerfile: dev.Dockerfile 
-    volumes:
-      - ./front/:/app
-      - /app/node_modules
+  postgres:
+    image: postgres:17-alpine
+    container_name: shortener-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shortener
+      POSTGRES_PASSWORD: shortener
+      POSTGRES_DB: shortener
     ports:
-      - 3000:3000
-    env_file: ./front/.env.local
-
-  back:
-    container_name: shortener-back-dev
-    image: shortener-back-dev
-    build:
-      context: ./api
-      dockerfile: dev.Dockerfile
-    env_file: ./api/.env
+      - 127.0.0.1:${POSTGRES_PORT:-5432}:5432
     volumes:
-      - ./api:/app
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U shortener -d shortener]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: shortener-redis-dev
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes"]
     ports:
-      - 3001:3001
+      - 127.0.0.1:${REDIS_PORT:-6379}:6379
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
-  # mongo:
-  #   image: mongo
-  #   ports:
-  #     - 3456:27017
-  #   environment:
-  #     MONGO_INITDB_ROOT_USERNAME: root
-  #     MONGO_INITDB_ROOT_PASSWORD: example
-  #     MONGO_INITDB_DATABASE: the_database 
-  #   volumes: 
-  #     - ./todo-backend/mongo/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js
-  #     - ./todo-backend/mongo_data:/data/db
-
+volumes:
+  postgres-data:
+  redis-data:

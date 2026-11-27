@@ -1,0 +1,16 @@
+# dependencies
+node_modules
+
+# build output
+dist
+
+# env files (only the template is tracked)
+.env*
+!.env.example
+
+# logs and coverage
+*.log
+coverage
+
+# misc
+.DS_Store
