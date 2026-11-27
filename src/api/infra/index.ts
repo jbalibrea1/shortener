@@ -1,4 +1,5 @@
 import { Elysia } from 'elysia';
+import { authHandler } from '@/api/infra/auth';
 
-// Cross-cutting plugins (Better Auth mount + `auth` macro, error handler, rate limit, request id).
-export const infraApi = new Elysia({ name: 'api.infra' });
+// Cross-cutting routes under /api (Better Auth). Rate limit and request id arrive in Phase 2.
+export const infraApi = new Elysia({ name: 'api.infra' }).use(authHandler);

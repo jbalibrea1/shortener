@@ -1,2 +1,190 @@
-// Drizzle schema. Tables (Better Auth, links, clicks, daily stats) are added in Phase 1.
-export {};
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  bigserial,
+  boolean,
+  check,
+  date,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
+// Relative import: drizzle-kit loads this file without the `@/` path alias.
+import { LINK_DIMENSIONS } from '../domains/analytics/dimensions.shared';
+
+// Column names come from the keys via `casing: 'snake_case'` (see src/db/index.ts).
+
+const timestamptz = () => timestamp({ withTimezone: true });
+
+// ---------------------------------------------------------------------------------------------
+// Better Auth (core tables + admin plugin fields). Shape matches `@better-auth/cli generate`
+// for provider 'pg'; timestamps use timestamptz.
+// ---------------------------------------------------------------------------------------------
+
+export const user = pgTable('user', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull().unique(),
+  emailVerified: boolean().default(false).notNull(),
+  image: text(),
+  createdAt: timestamptz().defaultNow().notNull(),
+  updatedAt: timestamptz()
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+  // admin plugin
+  role: text(),
+  banned: boolean().default(false),
+  banReason: text(),
+  banExpires: timestamptz(),
+});
+
+export const session = pgTable(
+  'session',
+  {
+    id: text().primaryKey(),
+    expiresAt: timestamptz().notNull(),
+    token: text().notNull().unique(),
+    createdAt: timestamptz().defaultNow().notNull(),
+    updatedAt: timestamptz()
+      .$onUpdate(() => new Date())
+      .notNull(),
+    ipAddress: text(),
+    userAgent: text(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    // admin plugin
+    impersonatedBy: text(),
+  },
+  (table) => [index('session_user_id_idx').on(table.userId)],
+);
+
+export const account = pgTable(
+  'account',
+  {
+    id: text().primaryKey(),
+    accountId: text().notNull(),
+    providerId: text().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    accessToken: text(),
+    refreshToken: text(),
+    idToken: text(),
+    accessTokenExpiresAt: timestamptz(),
+    refreshTokenExpiresAt: timestamptz(),
+    scope: text(),
+    password: text(),
+    createdAt: timestamptz().defaultNow().notNull(),
+    updatedAt: timestamptz()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index('account_user_id_idx').on(table.userId)],
+);
+
+export const verification = pgTable(
+  'verification',
+  {
+    id: text().primaryKey(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: timestamptz().notNull(),
+    createdAt: timestamptz().defaultNow().notNull(),
+    updatedAt: timestamptz()
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index('verification_identifier_idx').on(table.identifier)],
+);
+
+// ---------------------------------------------------------------------------------------------
+// Links and analytics
+// ---------------------------------------------------------------------------------------------
+
+export const links = pgTable(
+  'links',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    code: text().notNull().unique(),
+    url: text().notNull(),
+    // Null for anonymous links. Deleting the user removes their links (and, by cascade, clicks).
+    userId: text().references(() => user.id, { onDelete: 'cascade' }),
+    title: text(),
+    description: text(),
+    image: text(),
+    totalClicks: bigint({ mode: 'number' }).default(0).notNull(),
+    lastClickAt: timestamptz(),
+    // Millisecond precision so keyset cursors built from JS Dates compare exactly.
+    createdAt: timestamp({ withTimezone: true, precision: 3 }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('links_user_id_created_at_idx').on(table.userId, table.createdAt.desc(), table.id.desc()),
+    index('links_created_at_idx').on(table.createdAt.desc(), table.id.desc()),
+  ],
+);
+
+/** Raw clicks, kept for 90 days (worker retention job). The IP is never stored. */
+export const clicks = pgTable(
+  'clicks',
+  {
+    id: bigserial({ mode: 'number' }).primaryKey(),
+    linkId: uuid()
+      .notNull()
+      .references(() => links.id, { onDelete: 'cascade' }),
+    ts: timestamptz().notNull(),
+    country: text(),
+    city: text(),
+    browser: text(),
+    os: text(),
+    device: text(),
+    referrerHost: text(),
+    visitorHash: text(),
+  },
+  (table) => [
+    index('clicks_link_id_ts_idx').on(table.linkId, table.ts.desc()),
+    // Append-only and roughly ordered by ts: BRIN keeps the retention scan cheap.
+    index('clicks_ts_brin_idx').using('brin', table.ts),
+  ],
+);
+
+export const linkDailyStats = pgTable(
+  'link_daily_stats',
+  {
+    linkId: uuid()
+      .notNull()
+      .references(() => links.id, { onDelete: 'cascade' }),
+    day: date({ mode: 'string' }).notNull(),
+    clicks: bigint({ mode: 'number' }).default(0).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.linkId, table.day] })],
+);
+
+export const linkDailyDims = pgTable(
+  'link_daily_dims',
+  {
+    linkId: uuid()
+      .notNull()
+      .references(() => links.id, { onDelete: 'cascade' }),
+    day: date({ mode: 'string' }).notNull(),
+    dim: text({ enum: LINK_DIMENSIONS }).notNull(),
+    value: text().notNull(),
+    clicks: bigint({ mode: 'number' }).default(0).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.linkId, table.day, table.dim, table.value] }),
+    check(
+      'link_daily_dims_dim_check',
+      sql.raw(`dim in (${LINK_DIMENSIONS.map((dim) => `'${dim}'`).join(', ')})`),
+    ),
+  ],
+);
+
+export type User = typeof user.$inferSelect;
+export type Link = typeof links.$inferSelect;
+export type NewClick = typeof clicks.$inferInsert;

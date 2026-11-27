@@ -26,15 +26,33 @@ const assets = enabled
     })
   : new Elysia();
 
-const serveIndex = ({ path, status, set }: Context) => {
-  if (!enabled || path === '/api' || path.startsWith('/api/')) return status(404, 'Not Found');
-  set.headers['cache-control'] = 'no-cache';
-  return Bun.file(INDEX_PATH);
+/**
+ * The SPA shell with the given status (200 for client routes, 404 for unknown short codes so the
+ * client renders its not-found page while crawlers see a real 404). Plain-text 404 when the SPA
+ * is not served (dev: Vite serves the client).
+ */
+export function spaIndexResponse(statusCode: 200 | 404 = 200): Response {
+  if (!enabled) {
+    return new Response('Not Found', {
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    });
+  }
+  return new Response(Bun.file(INDEX_PATH), {
+    status: statusCode,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
+  });
+}
+
+const serveIndex = ({ path, status }: Context) => {
+  if (path === '/api' || path.startsWith('/api/')) return status(404, 'Not Found');
+  return spaIndexResponse(200);
 };
 
 /**
- * Production static assets from dist/ plus SPA fallback to index.html. Must be mounted
- * last so /api, /health and the /:code redirect take precedence.
+ * Production static assets from dist/ plus SPA fallback to index.html for multi-segment client
+ * routes. Single-segment paths are owned by the /:code redirect, which hands non-code paths
+ * (e.g. /login) back via spaIndexResponse. Must be mounted last.
  */
 export const spa = new Elysia({ name: 'infra.spa' })
   .use(assets)

@@ -55,13 +55,13 @@ tests/unit/           # Unit tests (bun test)
 
 Each directory in `src/domains/` owns all code for that domain (business logic, schemas, UI components and API handlers):
 
-| Suffix         | Meaning                            | Example                     |
-| -------------- | ---------------------------------- | --------------------------- |
-| `*.shared.ts`  | Imported by both server and client | `link-url.shared.ts`        |
-| `*.schema.ts`  | Validation schemas & types         | `links.schema.ts`           |
-| `*.api.ts`     | Server-only API logic              | `links.api.ts`              |
-| `*.tsx`        | React components (client-only)     | `links-table.tsx`           |
-| `*.ts` (plain) | Domain-internal logic              | `link-code.ts`              |
+| Suffix         | Meaning                            | Example              |
+| -------------- | ---------------------------------- | -------------------- |
+| `*.shared.ts`  | Imported by both server and client | `link-url.shared.ts` |
+| `*.schema.ts`  | Validation schemas & types         | `links.schema.ts`    |
+| `*.api.ts`     | Server-only API logic              | `links.api.ts`       |
+| `*.tsx`        | React components (client-only)     | `links-table.tsx`    |
+| `*.ts` (plain) | Domain-internal logic              | `link-code.ts`       |
 
 `src/api/` contains **only route wiring**: endpoint files that import from `src/domains/`. Keep business logic and schemas out of route files.
 
@@ -193,13 +193,16 @@ await db.transaction(async (tx) => {
 
 ### Counters: Atomic Increments or `FOR UPDATE`
 
-Counters (`links.total_clicks`, `link_daily_*`) are updated with atomic increments (`set({ totalClicks: sql\`${links.totalClicks} + ${n}\` })` or `ON CONFLICT DO UPDATE SET clicks = clicks + excluded.clicks`), never read-then-write.
+Counters (`links.total_clicks`, `link_daily_*`) are updated with atomic increments (`set({ totalClicks: sql\`${links.totalClicks} + ${n}\` })`or`ON CONFLICT DO UPDATE SET clicks = clicks + excluded.clicks`), never read-then-write.
 
 If a `SELECT` of a mutable row is truly followed by an `UPDATE`/`DELETE` based on what was read, lock it with `.for('update')` inside a transaction:
 
 ```typescript
 const [record] = await tx.select().from(user).where(eq(user.id, id)).for('update');
-await tx.update(user).set({ role: nextRole(record) }).where(eq(user.id, id));
+await tx
+  .update(user)
+  .set({ role: nextRole(record) })
+  .where(eq(user.id, id));
 ```
 
 ### Redirect Hot Path

@@ -1,4 +1,5 @@
 import { Elysia } from 'elysia';
+import { createLinkRoute } from '@/api/public/create-link';
 
-// Anonymous routes (POST /api/links). The /:code redirect is mounted at the root in Phase 1.
-export const publicApi = new Elysia({ name: 'api.public' });
+// Anonymous routes under /api. The /:code redirect (redirect.ts) is mounted at the root by app.ts.
+export const publicApi = new Elysia({ name: 'api.public' }).use(createLinkRoute);
