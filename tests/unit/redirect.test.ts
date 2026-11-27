@@ -185,3 +185,70 @@ describe('cache fill ordering', () => {
     expect(store.get('link:abcd123')?.value).toBe(JSON.stringify(LINK));
   });
 });
+
+describe('redirect rate limit', () => {
+  const limitedAfter = (allowed: number) => {
+    let calls = 0;
+    const admit = async () => {
+      calls += 1;
+      return calls > allowed ? 42 : null;
+    };
+    return { admit, calls: () => calls };
+  };
+
+  test('over the limit: 429 outcome, no Postgres lookup and no click', async () => {
+    const { deps, dbCalls, published } = setup({ db: { abcd123: LINK } });
+    const outcome = await handleRedirect({ ...request('abcd123'), admit: async () => 30 }, deps);
+    expect(outcome).toEqual({ kind: 'rate-limited', retryAfterSec: 30 });
+    expect(dbCalls).toEqual([]);
+    expect(published).toEqual([]);
+  });
+
+  test('within the limit the redirect proceeds', async () => {
+    const { deps } = setup({ db: { abcd123: LINK } });
+    const limiter = limitedAfter(1);
+    const req = { ...request('abcd123'), admit: limiter.admit };
+    expect((await handleRedirect(req, deps)).kind).toBe('redirect');
+    expect((await handleRedirect(req, deps)).kind).toBe('rate-limited');
+  });
+
+  test('SPA paths never spend a rate-limit hit', async () => {
+    const { deps } = setup();
+    const limiter = limitedAfter(0);
+    for (const code of ['login', 'dashboard', 'abc']) {
+      const outcome = await handleRedirect({ ...request(code), admit: limiter.admit }, deps);
+      expect(outcome).toEqual({ kind: 'not-a-code' });
+    }
+    expect(limiter.calls()).toBe(0);
+  });
+
+  test('runs concurrently with the cache read', async () => {
+    const order: string[] = [];
+    const { deps, store } = setup();
+    store.set('link:abcd123', { value: JSON.stringify(LINK), ttl: 1 });
+    const get = deps.cache.get;
+    deps.cache.get = async (key) => {
+      order.push('cache:start');
+      const value = await get(key);
+      order.push('cache:end');
+      return value;
+    };
+    const admit = async () => {
+      order.push('limit:start');
+      await Bun.sleep(5);
+      order.push('limit:end');
+      return null;
+    };
+    expect((await handleRedirect({ ...request('abcd123'), admit }, deps)).kind).toBe('redirect');
+    // Both started before either finished.
+    expect(order.slice(0, 2).sort()).toEqual(['cache:start', 'limit:start']);
+  });
+
+  test('a rejecting admission fails open', async () => {
+    const { deps } = setup({ db: { abcd123: LINK } });
+    const admit = async (): Promise<number | null> => {
+      throw new Error('redis down');
+    };
+    expect((await handleRedirect({ ...request('abcd123'), admit }, deps)).kind).toBe('redirect');
+  });
+});

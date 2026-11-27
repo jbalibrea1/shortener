@@ -67,7 +67,9 @@ their values). Bun loads `.env` automatically.
 
 Production compose only (interpolated by `docker-compose.yml`): `POSTGRES_USER` (`shortener`),
 `POSTGRES_PASSWORD` (required, URL-safe), `POSTGRES_DB` (`shortener`), `APP_BIND` (`127.0.0.1`),
-`APP_PORT` (`3000`), `BACKUP_DIR` (`./backups`), `BACKUP_SCHEDULE` (`@daily`), `SHORTENER_IMAGE`.
+`APP_PORT` (`3000`), `BACKUP_DIR` (`./backups`), `BACKUP_SCHEDULE` (`@daily`),
+`BACKUP_MAX_AGE_MINUTES` (`1560`, see "Backups"), `EGRESS_SUBNET` / `EGRESS_GATEWAY`
+(`172.31.250.0/24` / `172.31.250.1`, see below), `SHORTENER_IMAGE`, `SHORTENER_MIGRATE_IMAGE`.
 
 ### Client IP behind a proxy
 
@@ -76,13 +78,24 @@ Rate limits, analytics and logs use the client IP from `src/lib/client-ip.ts`. W
 like the proxy** (and share one rate-limit bucket). Set it to the address(es) the proxy connects
 from:
 
-- Traefik on a Docker network: that network's subnet (`docker network inspect web`).
-- A proxy on the host (Nginx Proxy Manager, Caddy...) reaching the published `127.0.0.1:3000`:
-  the Docker bridge gateway the connection arrives from (e.g. `172.17.0.1`, or the compose
-  network's gateway).
+- **A proxy on the host** (Nginx Proxy Manager, Caddy...) reaching the published
+  `127.0.0.1:3000`: `TRUSTED_PROXIES=172.31.250.1`. The app publishes its port through the
+  `egress` network, whose subnet is pinned in `docker-compose.yml` (`EGRESS_SUBNET`, default
+  `172.31.250.0/24`), and those connections reach the container from that network's gateway
+  (`EGRESS_GATEWAY`, default `172.31.250.1`), not from `172.17.0.1`. If you override the subnet,
+  use your gateway here.
+- **Traefik in Docker** on a shared external network (e.g. `web`, see the commented block in
+  `docker-compose.yml`): Traefik's own address on that network. Pin it in Traefik's compose
+  (`networks: { web: { ipv4_address: 172.30.0.2 } }`, with an `ipam` subnet on `web`) and use that
+  IP, or trust the whole `web` subnet (`docker network inspect web`) if only proxies live on it.
 
 Then the right-most untrusted address in `X-Forwarded-For` is used; anything a client writes to
-the left of it is ignored.
+the left of it is ignored. In production the app logs one warning per process (`X-Forwarded-For
+ignored: the peer is not in TRUSTED_PROXIES`, with the peer address) the first time a request
+carries `X-Forwarded-For` from an untrusted peer: if that peer is your proxy, add it.
+
+The `egress` subnet only takes effect when the network is created: on an existing deployment,
+`docker compose down` (without `-v`) and `up -d` once to recreate it.
 
 ## Migrations
 
@@ -119,17 +132,28 @@ cp .env.example .env        # production values: NODE_ENV is forced to productio
 #   BETTER_AUTH_SECRET=$(openssl rand -base64 32)
 #   BETTER_AUTH_URL / PUBLIC_BASE_URL = https://your.domain
 #   TRUSTED_PROXIES = your proxy's address(es)
-mkdir -p backups && sudo chown -R 999:999 backups
+mkdir -p backups && sudo chown -R 70:70 backups   # pg-backup runs as uid/gid 70
 
 docker compose build
 docker compose up -d postgres redis
-docker compose --profile migrate run --rm migrate   # apply migrations (operator step)
+docker compose --profile migrate run --rm --build migrate   # apply migrations (operator step)
 docker compose up -d
-docker compose ps                                   # everything (healthy)
+docker compose ps                                           # everything (healthy)
 ```
 
-Updating: `git pull && docker compose build`, take a backup, run the `migrate` service if there
-are new migrations, then `docker compose up -d`.
+Updating:
+
+```bash
+git pull
+docker compose build                                        # app + worker
+docker compose exec pg-backup /backup.sh                    # backup before migrating
+docker compose --profile migrate run --rm --build migrate   # if there are new migrations
+docker compose up -d
+```
+
+`migrate` lives behind a profile, so `docker compose build` / `up --build` never rebuild it. It
+has `pull_policy: build` and the command passes `--build`, so every run rebuilds it from the
+current checkout (cached layers make that quick) and never applies an old image's SQL.
 
 The worker has no HTTP port: its healthcheck reads a heartbeat file that the click loop touches
 every ~10 s.
@@ -143,7 +167,9 @@ every ~10 s.
 - State-changing API routes reject foreign `Origin`/`Referer` (`403 BAD_ORIGIN`); cookies are
   `HttpOnly`, `SameSite=Lax`, `Secure` in production.
 - Rate limits (Redis, fail open): link creation 20/min per IP or 60/min per user, redirects
-  600/min per IP, admin API 120/min per admin, plus Better Auth's own limits on sign-in/up.
+  600/min per IP (short-code paths only, checked concurrently with the cache read), admin API
+  120/min per admin, plus Better Auth's own limits on sign-in/up. Anonymous IPv6 clients are
+  counted per /64, IPv4 per address.
 - Link preview scraping blocks private/loopback/metadata addresses on every redirect hop and
   connects to the exact IP it validated (no DNS rebinding).
 
@@ -151,13 +177,26 @@ every ~10 s.
 
 `pg-backup` ([postgres-backup-local](https://github.com/prodrigestivill/docker-postgres-backup-local))
 runs `pg_dump` on `BACKUP_SCHEDULE` (daily by default) into `BACKUP_DIR` as compressed plain SQL
-and keeps 7 daily and 4 weekly dumps:
+and keeps 7 daily and 4 weekly dumps. It runs as uid/gid `70` (`postgres` in the pinned Alpine
+image), so `BACKUP_DIR` must be owned by `70:70`; dumps land as `70:70`, mode `644`.
 
 ```text
 backups/
 ├── last/     shortener-YYYYMMDD-HHMMSS.sql.gz   (last 24 h)
 ├── daily/    shortener-YYYYMMDD.sql.gz          (7 days)
-└── weekly/   shortener-YYYYWW.sql.gz            (4 weeks)
+├── weekly/   shortener-YYYYWW.sql.gz            (4 weeks)
+└── monthly/  (created by the image, unused: BACKUP_KEEP_MONTHS=0)
+```
+
+Monitoring: a dump is taken when the container starts and then on `BACKUP_SCHEDULE`. Its
+healthcheck fails when the scheduler is down **or** the newest file in `backups/last/` is older
+than `BACKUP_MAX_AGE_MINUTES` (default 1560 = 26 h, for the daily schedule; raise it if you
+schedule less often). So a backup that keeps failing (wrong password, full disk, unwritable
+directory) shows up as `unhealthy` in `docker compose ps`. Alert on it, e.g. from host cron:
+
+```bash
+docker inspect -f '{{.State.Health.Status}}' shortener-pg-backup-1 | grep -qx healthy \
+  || echo "shortener backups are stale" | mail -s "backup alert" you@example.com
 ```
 
 Take a backup now (e.g. before a migration):
@@ -182,12 +221,18 @@ gunzip -c "$DUMP" | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U s
 docker compose exec postgres psql -U shortener -d restore_check -c 'select count(*) from links'
 docker compose exec postgres dropdb -U shortener restore_check
 
-# 2. Replace the live database (destructive: stops the app first)
-docker compose stop app worker
+# 2. Replace the live database (destructive). Stop everything that talks to it, pg-backup
+#    included, so no scheduled dump runs against a half-restored database.
+docker compose stop app worker pg-backup
 docker compose exec postgres dropdb -U shortener shortener
 docker compose exec postgres createdb -U shortener shortener
 gunzip -c "$DUMP" | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U shortener -d shortener
-docker compose start app worker
+
+# 3. Drop cached redirects: they describe the old database (links deleted or created since the
+#    dump would keep redirecting, or 404ing, for up to 24 h).
+docker compose exec redis sh -c "redis-cli --scan --pattern 'link:*' | xargs -r redis-cli del"
+
+docker compose start app worker pg-backup
 ```
 
 Redis only holds caches, rate-limit counters and clicks not yet processed; it does not need a

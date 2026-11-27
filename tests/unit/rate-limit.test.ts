@@ -4,6 +4,7 @@ import {
   createRateLimitPlugin,
   type RateLimitStore,
   rateLimitBucket,
+  rateLimitIpSubject,
 } from '@/api/infra/rate-limit';
 
 const RULE = { name: 'test', windowSec: 60, ip: 2, user: 3 };
@@ -18,6 +19,27 @@ describe('rateLimitBucket', () => {
     expect(rateLimitBucket({ name: 'a', windowSec: 60, user: 1 }, null, '1.2.3.4')).toBeNull();
     expect(rateLimitBucket({ name: 'a', windowSec: 60, ip: 1 }, 'u1', '1.2.3.4')).toBeNull();
     expect(rateLimitBucket(RULE, null, null)).toBeNull();
+  });
+});
+
+describe('rateLimitIpSubject', () => {
+  test('IPv4 (and IPv4-mapped IPv6) is keyed per address', () => {
+    expect(rateLimitIpSubject('198.51.100.7')).toBe('198.51.100.7');
+    expect(rateLimitIpSubject('::ffff:198.51.100.7')).toBe('198.51.100.7');
+  });
+
+  test('IPv6 is keyed by its /64', () => {
+    expect(rateLimitIpSubject('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64');
+    expect(rateLimitIpSubject('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64');
+    expect(rateLimitIpSubject('2001:db8:1:3::1')).toBe('2001:db8:1:3::/64');
+    expect(rateLimitIpSubject('::1')).toBe('::/64');
+  });
+
+  test('addresses rotating inside one /64 share a bucket, other /64s do not', () => {
+    const key = (ip: string) => rateLimitBucket(RULE, null, ip)?.key;
+    expect(key('2001:db8:1:2::1')).toBe('rl:test:ip:2001:db8:1:2::/64');
+    expect(key('2001:db8:1:2:ffff::9')).toBe(key('2001:db8:1:2::1'));
+    expect(key('2001:db8:1:3::1')).not.toBe(key('2001:db8:1:2::1'));
   });
 });
 

@@ -42,11 +42,6 @@ export const DOCUMENT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
 };
 
-const ALL_HEADERS: Readonly<Record<string, string>> = {
-  ...baseSecurityHeaders(env.NODE_ENV === 'production'),
-  ...DOCUMENT_SECURITY_HEADERS,
-};
-
 /** A 302 has no body to protect: drop the document-only headers from the response. */
 export function stripDocumentSecurityHeaders(headers: Record<string, unknown>): void {
   for (const name of Object.keys(DOCUMENT_SECURITY_HEADERS)) delete headers[name];
@@ -54,11 +49,17 @@ export function stripDocumentSecurityHeaders(headers: Record<string, unknown>): 
 
 /**
  * Sets the security headers on every response (API, static assets, SPA shell, errors) from
- * onRequest (always global in Elysia), so they are already in `set.headers` whichever hook or handler produces the
- * response. Elysia merges `set.headers` into returned Response objects too.
+ * onRequest (always global in Elysia), so they are already in `set.headers` whichever hook or
+ * handler produces the response. Elysia merges `set.headers` into returned Response objects too.
  */
-export const securityHeaders = new Elysia({ name: 'infra.security-headers' }).onRequest(
-  ({ set }) => {
-    Object.assign(set.headers, ALL_HEADERS);
-  },
-);
+export function createSecurityHeaders(production: boolean) {
+  const headers: Readonly<Record<string, string>> = {
+    ...baseSecurityHeaders(production),
+    ...DOCUMENT_SECURITY_HEADERS,
+  };
+  return new Elysia({ name: 'infra.security-headers', seed: production }).onRequest(({ set }) => {
+    Object.assign(set.headers, headers);
+  });
+}
+
+export const securityHeaders = createSecurityHeaders(env.NODE_ENV === 'production');

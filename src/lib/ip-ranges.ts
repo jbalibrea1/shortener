@@ -9,12 +9,22 @@ export interface IpRangeList {
 }
 
 /**
+ * IPv6, or IPv4 in canonical dotted-quad form only. ipaddr.js also accepts the legacy inet_aton
+ * shapes (`10`, `172.17.0`, `0x0a.0.0.1`, `010.0.0.1`), which silently mean other addresses
+ * (`172.17.0` is 172.17.0.0): a typo in TRUSTED_PROXIES or a forged X-Forwarded-For hop must not
+ * turn into a valid IP.
+ */
+function isCanonicalIp(raw: string): boolean {
+  return raw.includes(':') ? ipaddr.IPv6.isValid(raw) : ipaddr.IPv4.isValidFourPartDecimal(raw);
+}
+
+/**
  * Parses `address` as an IP, unwrapping IPv4-mapped IPv6 (`::ffff:10.0.0.1`) so it compares as
  * IPv4: dual-stack sockets report IPv4 peers that way. Null when it is not an IP.
  */
 export function parseIp(address: string): ParsedAddress | null {
   const raw = address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address;
-  if (!ipaddr.isValid(raw)) return null;
+  if (!isCanonicalIp(raw)) return null;
   return ipaddr.process(raw);
 }
 
@@ -25,6 +35,8 @@ export function normalizeIp(address: string): string | null {
 
 function parseRange(entry: string): [ParsedAddress, number] | null {
   if (entry.includes('/')) {
+    const slash = entry.indexOf('/');
+    if (!isCanonicalIp(entry.slice(0, slash))) return null;
     try {
       const [address, bits] = ipaddr.parseCIDR(entry);
       // ::ffff:10.0.0.0/104 is the same range as 10.0.0.0/8; peers are compared unwrapped.

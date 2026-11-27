@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveClientIp } from '@/lib/client-ip';
+import { createUntrustedForwardWarning, resolveClientIp } from '@/lib/client-ip';
 import { invalidIpRangeEntries, normalizeIp, parseIpRangeList } from '@/lib/ip-ranges';
 
 const trusted = parseIpRangeList('10.0.0.0/8, 172.18.0.1, fd00::/8');
@@ -31,6 +31,23 @@ describe('parseIpRangeList', () => {
       '10.0.0.0/33',
     ]);
     expect(() => parseIpRangeList('10.0.0.1,proxy')).toThrow();
+  });
+
+  test('rejects non-canonical IPv4 shapes (inet_aton legacy forms)', () => {
+    expect(invalidIpRangeEntries('172.17.0, 10, 1, 0x0a.0.0.1, 010.0.0.1, 172.17.0/16')).toEqual([
+      '172.17.0',
+      '10',
+      '1',
+      '0x0a.0.0.1',
+      '010.0.0.1',
+      '172.17.0/16',
+    ]);
+    expect(
+      invalidIpRangeEntries('172.17.0.1, 172.17.0.0/16, ::ffff:10.0.0.0/104, fd00::/8'),
+    ).toEqual([]);
+    expect(normalizeIp('172.17.0')).toBeNull();
+    expect(normalizeIp('10')).toBeNull();
+    expect(trusted.contains('10')).toBe(false);
   });
 
   test('normalizeIp unwraps mapped addresses and rejects non-IPs', () => {
@@ -73,7 +90,27 @@ describe('resolveClientIp', () => {
     expect(resolveClientIp('10.0.0.2', 'garbage', trusted)).toBe('10.0.0.2');
   });
 
+  test('non-canonical IPv4 hops are malformed', () => {
+    expect(resolveClientIp('10.0.0.2', '1', trusted)).toBe('10.0.0.2');
+    expect(resolveClientIp('10.0.0.2', '198.51.100.7, 172.17.0', trusted)).toBe('10.0.0.2');
+    expect(resolveClientIp('10.0.0.2', '10', trusted)).toBe('10.0.0.2');
+  });
+
   test('all hops trusted: the left-most one', () => {
     expect(resolveClientIp('10.0.0.2', '10.0.0.4, 10.0.0.3', trusted)).toBe('10.0.0.4');
+  });
+});
+
+describe('createUntrustedForwardWarning', () => {
+  test('warns once per process, with the peer address', () => {
+    const warnings: unknown[] = [];
+    const warn = createUntrustedForwardWarning({
+      warn: (message, fields) => warnings.push({ message, fields }),
+    });
+    warn('172.31.250.1');
+    warn('203.0.113.9');
+    expect(warnings).toHaveLength(1);
+    expect(JSON.stringify(warnings[0])).toContain('172.31.250.1');
+    expect(JSON.stringify(warnings[0])).toContain('TRUSTED_PROXIES');
   });
 });

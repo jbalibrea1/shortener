@@ -109,7 +109,7 @@ INTEGRATION_DATABASE_URL=postgres://... INTEGRATION_REDIS_URL=redis://... bun ru
 
 # Production (see README.md)
 docker compose build && docker compose up -d
-docker compose --profile migrate run --rm migrate     # Apply migrations (USER ONLY)
+docker compose --profile migrate run --rm --build migrate   # Apply migrations (USER ONLY)
 ```
 
 `ADMIN_EMAILS` only promotes users whose email is **verified**, and email verification is not implemented yet (sign-up creates unverified users, change-email is disabled), so today it has no effect: the first admin is created with `bun run admin:promote <email>`. Once it applies, an admin listed there who is demoted gets the role back at their next sign-in; remove them from the list first.
@@ -231,7 +231,7 @@ await tx
 - The client IP comes **only** from `getClientIp()` in `src/lib/client-ip.ts`. Never read `X-Forwarded-For` (or `server.requestIP`) anywhere else. It trusts `X-Forwarded-For` only when the socket peer is in `TRUSTED_PROXIES` (IPs/CIDRs), and then takes the right-most untrusted hop. Inbound `X-Request-Id` is accepted under the same rule.
 - Global hooks in `src/app.ts`: `requestLog` (request id + one access log line; use `requestLogger(request)` for request-scoped logs), `securityHeaders` (CSP and friends on every response; redirects strip the document-only ones), `originCheck` (state-changing `/api/*` routes outside `/api/auth` reject a foreign `Origin`/`Referer` with `403 BAD_ORIGIN`; cookie-bearing requests without either are rejected too) and `errorHandler` (every error is `{ error, code }`).
 - CSP is `script-src 'self'`: never add inline `<script>` to `index.html` or inline event handlers; load scripts from `public/` instead. `style-src` keeps `'unsafe-inline'` only because Recharts/shadcn chart, Sonner and Radix set inline styles.
-- Rate limits: the `rateLimit: { name, windowSec, ip?, user? }` macro from `src/api/infra/rate-limit.ts` (one Redis round trip, fails open). Authenticated callers are counted per user, anonymous ones per IP. Apply it to new mutation or expensive routes, and add `429: ErrorBody` to the route's `response`.
+- Rate limits: the `rateLimit: { name, windowSec, ip?, user? }` macro from `src/api/infra/rate-limit.ts` (one Redis round trip, fails open). Authenticated callers are counted per user, anonymous ones per IP. Apply it to new mutation or expensive routes, and add `429: ErrorBody` to the route's `response`. Anonymous IPv6 callers are keyed by /64. The redirect does not use the macro: it calls `hitRateLimit` only for code-shaped paths, concurrently with the cache read.
 - URL rules: `src/domains/links/url-rules.shared.ts` holds the dependency-free constants/types (client-safe); the checks that need `ipaddr.js` live in the server-only `url-safety.ts`.
 - Link metadata scraping (`metadata.ts`) validates every hop and connects to the validated IP (Host header + `tls.serverName` for https), so DNS rebinding cannot reach internal hosts. Keep that pinning if you touch the fetch.
 

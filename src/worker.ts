@@ -1,5 +1,4 @@
-import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { hostname } from 'node:os';
 import type { RedisClient } from 'bun';
 import { closeDb } from '@/db';
 import { utcDay } from '@/domains/analytics/analytics';
@@ -37,9 +36,10 @@ const METADATA_BLOCK_SECONDS = '1';
 /**
  * Touched by the click loop after every successful iteration (at most every HEARTBEAT_MS). The
  * container healthcheck fails when it gets stale: the worker has no HTTP port to probe, and a
- * live process stuck on Redis/Postgres errors is not healthy.
+ * live process stuck on Redis/Postgres errors is not healthy. Fixed path (not os.tmpdir(), which
+ * follows TMPDIR): it must match the worker healthcheck in docker-compose.yml exactly.
  */
-const HEARTBEAT_FILE = join(tmpdir(), 'shortener-worker.heartbeat');
+const HEARTBEAT_FILE = '/tmp/shortener-worker.heartbeat';
 const HEARTBEAT_MS = 10_000;
 
 let stopping = false;
@@ -104,6 +104,19 @@ async function processClickEntries(client: RedisClient, entries: StreamEntry[]):
   deliveries.settle(ids);
 }
 
+/**
+ * Own error handling: a failed write (e.g. read-only /tmp) must not be mistaken for a failed click
+ * batch, which would reset the consumer and re-read pending entries. The stale file then makes
+ * the healthcheck report the problem.
+ */
+async function writeHeartbeat(now: number): Promise<void> {
+  try {
+    await Bun.write(HEARTBEAT_FILE, String(now));
+  } catch (err) {
+    log.warn('Worker heartbeat write failed', { file: HEARTBEAT_FILE, err });
+  }
+}
+
 async function runClickConsumer(client: RedisClient): Promise<void> {
   // Our own pending entries first (unacked from a previous crash), then new ones.
   let from: '>' | '0' = '0';
@@ -129,7 +142,7 @@ async function runClickConsumer(client: RedisClient): Promise<void> {
 
       if (Date.now() - lastHeartbeat >= HEARTBEAT_MS) {
         lastHeartbeat = Date.now();
-        await Bun.write(HEARTBEAT_FILE, String(lastHeartbeat));
+        await writeHeartbeat(lastHeartbeat);
       }
     } catch (err) {
       log.error('Click batch failed, retrying pending entries', { err });

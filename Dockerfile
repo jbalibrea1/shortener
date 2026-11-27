@@ -20,7 +20,7 @@ FROM deps AS build
 COPY . .
 RUN bun run build
 
-# One-off migrations: `docker compose --profile migrate run --rm migrate` (operator-run).
+# One-off migrations: `docker compose --profile migrate run --rm --build migrate` (operator-run).
 FROM deps AS migrate
 ENV NODE_ENV=production
 COPY package.json drizzle.config.ts tsconfig.json ./

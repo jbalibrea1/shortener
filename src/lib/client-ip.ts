@@ -1,5 +1,6 @@
 import { env } from '@/lib/env';
 import { type IpRangeList, normalizeIp, parseIpRangeList } from '@/lib/ip-ranges';
+import { type Logger, logger } from '@/lib/logger';
 
 /**
  * Header the server sets (overwriting any client value) before handing requests to Better Auth,
@@ -51,6 +52,27 @@ export function resolveClientIp(
   return candidate;
 }
 
+/**
+ * Logs a single warning per process the first time X-Forwarded-For arrives from a peer outside
+ * TRUSTED_PROXIES. Behind a misconfigured proxy every visitor then shares the proxy's IP (one
+ * rate-limit bucket, no geo analytics); once is enough to spot it without flooding the logs when
+ * clients forge the header.
+ */
+export function createUntrustedForwardWarning(log: Pick<Logger, 'warn'>): (peer: string) => void {
+  let warned = false;
+  return (peer) => {
+    if (warned) return;
+    warned = true;
+    log.warn('X-Forwarded-For ignored: the peer is not in TRUSTED_PROXIES', {
+      peer,
+      hint: 'If this is your reverse proxy, add its address to TRUSTED_PROXIES (see README)',
+    });
+  };
+}
+
+const warnUntrustedForward =
+  env.NODE_ENV === 'production' ? createUntrustedForwardWarning(logger) : () => {};
+
 function peerAddress(request: Request, server: RequestIpSource | null | undefined): string | null {
   return server?.requestIP(request)?.address ?? null;
 }
@@ -72,11 +94,12 @@ export function getClientIp(
   request: Request,
   server: RequestIpSource | null | undefined,
 ): string | null {
-  return resolveClientIp(
-    peerAddress(request, server),
-    request.headers.get('x-forwarded-for'),
-    trustedProxies,
-  );
+  const peer = peerAddress(request, server);
+  const forwardedFor = request.headers.get('x-forwarded-for');
+  if (peer !== null && forwardedFor !== null && !trustedProxies.contains(peer)) {
+    warnUntrustedForward(normalizeIp(peer) ?? peer);
+  }
+  return resolveClientIp(peer, forwardedFor, trustedProxies);
 }
 
 /** Copy of `request` whose CLIENT_IP_HEADER holds the resolved client IP (or nothing). */
