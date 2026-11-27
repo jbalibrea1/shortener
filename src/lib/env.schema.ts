@@ -1,5 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { type Static, t } from 'elysia';
+import { invalidEmailEntries } from '@/lib/email-list';
 
 export const EnvSchema = t.Object({
   NODE_ENV: t.Union([t.Literal('development'), t.Literal('production'), t.Literal('test')], {
@@ -11,6 +12,8 @@ export const EnvSchema = t.Object({
   BETTER_AUTH_SECRET: t.String({ minLength: 32 }),
   BETTER_AUTH_URL: t.String({ minLength: 1 }),
   PUBLIC_BASE_URL: t.String({ minLength: 1 }),
+  /** Comma-separated, case-insensitive. These users become admins on sign-up and sign-in. */
+  ADMIN_EMAILS: t.String({ default: '' }),
 });
 
 export type Env = Static<typeof EnvSchema>;
@@ -63,6 +66,11 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     if (!isUrlWithProtocol(value, protocols)) {
       issues.set(key, `Expected a URL with protocol ${protocols.join(' or ')}`);
     }
+  }
+
+  const invalidEmails = invalidEmailEntries(raw.ADMIN_EMAILS ?? '').length;
+  if (invalidEmails > 0) {
+    issues.set('ADMIN_EMAILS', `${invalidEmails} entries are not valid email addresses`);
   }
 
   if (issues.size > 0) {

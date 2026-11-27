@@ -35,6 +35,18 @@ describe('parseEnv', () => {
     expect(env).not.toHaveProperty('OTHER');
   });
 
+  test('ADMIN_EMAILS defaults to empty and accepts a comma-separated list', () => {
+    expect(parseEnv(validSource).ADMIN_EMAILS).toBe('');
+    const env = parseEnv({ ...validSource, ADMIN_EMAILS: 'a@example.com, B@example.com' });
+    expect(env.ADMIN_EMAILS).toBe('a@example.com, B@example.com');
+  });
+
+  test('rejects malformed ADMIN_EMAILS without echoing them', () => {
+    const issues = issuesOf({ ...validSource, ADMIN_EMAILS: 'a@example.com,not-an-email' });
+    expect(issues.some((issue) => issue.startsWith('ADMIN_EMAILS:'))).toBe(true);
+    expect(issues.join('\n')).not.toContain('not-an-email');
+  });
+
   test('treats empty strings as missing', () => {
     const issues = issuesOf({ ...validSource, DATABASE_URL: '  ' });
     expect(issues.some((issue) => issue.startsWith('DATABASE_URL:'))).toBe(true);
