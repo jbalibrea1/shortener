@@ -1,5 +1,6 @@
-// Deliberately loose: it only rejects obvious typos (missing @, spaces). Real ownership is proven
-// by the user signing up with that address.
+// Deliberately loose: it only rejects obvious typos (missing @, spaces). Signing up does NOT prove
+// ownership of an address (there is no email verification yet), so ADMIN_EMAILS only promotes
+// users whose email is marked verified.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Splits a comma-separated list, trimming and lowercasing entries and dropping empty ones. */

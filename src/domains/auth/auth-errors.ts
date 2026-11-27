@@ -35,7 +35,6 @@ const CODE_MESSAGES: Record<string, string> = {
   PASSWORD_TOO_LONG: 'La contraseña es demasiado larga.',
   USER_ALREADY_EXISTS: 'Ya existe una cuenta con ese email.',
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'Ya existe una cuenta con ese email.',
-  EMAIL_IS_THE_SAME: 'El nuevo email es igual al actual.',
   BANNED_USER: 'Tu cuenta está bloqueada. Contacta con el administrador.',
   LAST_ADMIN: 'No se puede degradar, bloquear ni eliminar al último administrador.',
   YOU_CANNOT_BAN_YOURSELF: 'No puedes bloquearte a ti mismo.',

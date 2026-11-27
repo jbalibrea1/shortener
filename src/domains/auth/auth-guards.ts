@@ -53,3 +53,30 @@ export function validateAuthSearch(search: Record<string, unknown>): AuthSearch 
   const target = safeRedirect(search.redirect);
   return target ? { redirect: target } : {};
 }
+
+const AUTH_PAGES = new Set(['/login', '/register']);
+
+/**
+ * Where to send the user after an API call returned 401 while on `href`: the login search params
+ * (coming back to `href` afterwards), or null when already on an auth page, to avoid loops.
+ */
+export function unauthorizedRedirect(href: string): AuthSearch | null {
+  const pathname = href.split(/[?#]/, 1)[0] ?? href;
+  if (AUTH_PAGES.has(pathname.replace(/\/+$/, '') || '/')) return null;
+  const target = safeRedirect(href);
+  return target ? { redirect: target } : {};
+}
+
+/**
+ * Wraps `task` so overlapping calls share the run in flight: when many queries fail with 401 at
+ * once, the session is cleared and the redirect happens only once.
+ */
+export function dedupeInFlight(task: () => Promise<void>): () => Promise<void> {
+  let inFlight: Promise<void> | null = null;
+  return () => {
+    inFlight ??= task().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  };
+}

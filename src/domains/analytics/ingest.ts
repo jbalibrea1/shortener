@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { utcDay } from '@/domains/analytics/analytics';
-import type { ClickEvent } from '@/domains/analytics/click-event';
+import { type ClickEvent, fromStreamFields } from '@/domains/analytics/click-event';
 import {
   DIRECT_REFERRER,
   LINK_DIMENSIONS,
@@ -11,6 +11,8 @@ import type { GeoInfo } from '@/domains/analytics/geo';
 import type { UaInfo } from '@/domains/analytics/ua';
 
 export interface EnrichedClick {
+  /** Redis stream entry id: unique per click, makes redelivered entries idempotent. */
+  streamId: string;
   linkId: string;
   ts: Date;
   country: string | null;
@@ -44,11 +46,18 @@ export function visitorHash(ip: string, salt: string): string {
   return createHash('sha256').update(`${salt}:${ip}`).digest('hex').slice(0, 32);
 }
 
-export function enrichClick(event: ClickEvent, deps: EnrichDeps): EnrichedClick {
+/** A decoded click and the id of the stream entry it came from. */
+export interface StreamClick {
+  streamId: string;
+  event: ClickEvent;
+}
+
+export function enrichClick({ streamId, event }: StreamClick, deps: EnrichDeps): EnrichedClick {
   const ts = new Date(event.ts);
   const geo = deps.geo(event.ip);
   const ua = deps.ua(event.ua);
   return {
+    streamId,
     linkId: event.linkId,
     ts,
     country: geo.country,
@@ -87,7 +96,13 @@ export interface ClickAggregate {
   dims: DailyDimRow[];
 }
 
-function dimValue(click: EnrichedClick, dim: LinkDimension): string {
+/** What aggregation needs from a stored click. */
+export type AggregatableClick = Pick<
+  EnrichedClick,
+  'linkId' | 'ts' | 'country' | 'browser' | 'os' | 'device' | 'referrerHost'
+>;
+
+function dimValue(click: AggregatableClick, dim: LinkDimension): string {
   const raw: Record<LinkDimension, string | null> = {
     country: click.country,
     browser: click.browser,
@@ -102,7 +117,7 @@ function dimValue(click: EnrichedClick, dim: LinkDimension): string {
  * Collapses a batch into one row per link (counter increment), per link+day and per
  * link+day+dimension+value, so each upsert touches every key exactly once.
  */
-export function aggregateClicks(batch: readonly EnrichedClick[]): ClickAggregate {
+export function aggregateClicks(batch: readonly AggregatableClick[]): ClickAggregate {
   const totals = new Map<string, LinkTotalRow>();
   const daily = new Map<string, DailyStatRow>();
   const dims = new Map<string, DailyDimRow>();
@@ -166,4 +181,81 @@ export function toEntries(entries: unknown): StreamEntry[] {
     result.push({ id: entry[0], fields: Array.isArray(entry[1]) ? entry[1] : [] });
   }
   return result;
+}
+
+export interface DecodedEntries {
+  clicks: StreamClick[];
+  /** Malformed entries (bad link id, missing or out-of-range ts...): acked and dropped. */
+  invalid: number;
+}
+
+export function decodeEntries(entries: readonly StreamEntry[]): DecodedEntries {
+  const clicks: StreamClick[] = [];
+  let invalid = 0;
+  for (const entry of entries) {
+    const event = fromStreamFields(entry.fields);
+    if (event) clicks.push({ streamId: entry.id, event });
+    else invalid += 1;
+  }
+  return { clicks, invalid };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Retry policy
+// ---------------------------------------------------------------------------------------------
+
+/** Failures after which an entry is moved to the dead-letter stream and acked. */
+export const MAX_CLICK_DELIVERIES = 5;
+
+// SQLSTATE classes caused by the data itself (22 data exception, 23 integrity violation):
+// retrying the same entry can never succeed. Anything else (connection loss, deadlock, Redis
+// down...) is treated as transient and retried forever, so an outage never dead-letters clicks.
+const POISON_SQLSTATE_CLASSES = new Set(['22', '23']);
+const MAX_CAUSE_DEPTH = 5;
+
+function sqlState(err: Error): string | undefined {
+  // Bun's PostgresError keeps the SQLSTATE in `errno` (`code` is Bun's own ERR_POSTGRES_*).
+  return 'errno' in err && typeof err.errno === 'string' ? err.errno : undefined;
+}
+
+/** True when `err` (or its cause chain) means the batch content is bad, not the infrastructure. */
+export function isPoisonError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && current instanceof Error; depth++) {
+    const state = sqlState(current);
+    if (state && POISON_SQLSTATE_CLASSES.has(state.slice(0, 2))) return true;
+    // Thrown by our own code on unexpected input (e.g. an invalid Date).
+    if (current instanceof RangeError || current instanceof TypeError) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+/**
+ * Per-entry failure counter of one consumer. In memory on purpose: a restart grants a fresh set
+ * of attempts, which only delays dead-lettering.
+ */
+export class DeliveryTracker {
+  readonly #failures = new Map<string, number>();
+  readonly #maxFailures: number;
+
+  constructor(maxFailures: number = MAX_CLICK_DELIVERIES) {
+    this.#maxFailures = maxFailures;
+  }
+
+  /** Records one failure of `id`; true once it has reached the limit. */
+  fail(id: string): boolean {
+    const failures = (this.#failures.get(id) ?? 0) + 1;
+    this.#failures.set(id, failures);
+    return failures >= this.#maxFailures;
+  }
+
+  /** Forgets ids that were acked (stored or dead-lettered). */
+  settle(ids: readonly string[]): void {
+    for (const id of ids) this.#failures.delete(id);
+  }
+
+  get size(): number {
+    return this.#failures.size;
+  }
 }

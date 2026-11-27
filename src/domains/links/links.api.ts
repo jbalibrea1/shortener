@@ -153,10 +153,10 @@ export async function deleteUserLink(userId: string, code: string): Promise<bool
   return deleted.length > 0;
 }
 
-/** Invalidates the redirect cache for every link of a user about to be deleted (FK cascade). */
-export async function invalidateUserLinkCaches(userId: string): Promise<void> {
+/** Codes of every link of a user, to invalidate their cache once the user is deleted. */
+export async function listUserLinkCodes(userId: string): Promise<string[]> {
   const rows = await db.select({ code: links.code }).from(links).where(eq(links.userId, userId));
-  await invalidateLinkCache(rows.map((row) => row.code));
+  return rows.map((row) => row.code);
 }
 
 export async function updateLinkMetadata(linkId: string, metadata: PageMetadata): Promise<void> {

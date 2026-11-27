@@ -145,6 +145,9 @@ export const clicks = pgTable(
     device: text(),
     referrerHost: text(),
     visitorHash: text(),
+    // Redis stream entry id: makes ingestion idempotent (ON CONFLICT DO NOTHING). Nullable only
+    // for rows stored before it existed; the worker always sets it. NULLs never conflict.
+    streamId: text().unique('clicks_stream_id_unique'),
   },
   (table) => [
     index('clicks_link_id_ts_idx').on(table.linkId, table.ts.desc()),

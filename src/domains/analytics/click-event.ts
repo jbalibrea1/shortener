@@ -18,6 +18,14 @@ export interface ClickEvent {
 const MAX_FIELD_LENGTH = 1024;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Largest epoch ms a JS Date can hold; beyond it `toISOString()` throws (and utcDay with it). */
+const MAX_DATE_MS = 8.64e15;
+
+/** Positive epoch ms that maps to a valid Date (so utcDay/enrichment can never throw on it). */
+export function isValidTimestamp(ts: number): boolean {
+  return Number.isFinite(ts) && ts > 0 && ts <= MAX_DATE_MS;
+}
+
 function clip(value: string | null): string {
   return value ? value.slice(0, MAX_FIELD_LENGTH) : '';
 }
@@ -49,7 +57,7 @@ export function fromStreamFields(fields: readonly unknown[]): ClickEvent | null 
 
   const linkId = map.get('link_id');
   const ts = Number(map.get('ts'));
-  if (!linkId || !UUID_REGEX.test(linkId) || !Number.isFinite(ts) || ts <= 0) return null;
+  if (!linkId || !UUID_REGEX.test(linkId) || !isValidTimestamp(ts)) return null;
 
   return {
     linkId,

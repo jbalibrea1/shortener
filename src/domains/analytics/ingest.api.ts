@@ -1,20 +1,16 @@
 import type { RedisClient } from 'bun';
-import { inArray, lt, sql } from 'drizzle-orm';
+import { asc, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { clicks, linkDailyDims, linkDailyStats, links } from '@/db/schema';
 import { utcDay } from '@/domains/analytics/analytics';
-import {
-  CLICKS_GROUP,
-  CLICKS_STREAM,
-  type ClickEvent,
-  fromStreamFields,
-} from '@/domains/analytics/click-event';
+import { CLICKS_GROUP, CLICKS_STREAM } from '@/domains/analytics/click-event';
 import { lookupGeo } from '@/domains/analytics/geo';
 import {
   aggregateClicks,
   type EnrichedClick,
   enrichClick,
   parseStreamEntries,
+  type StreamClick,
   type StreamEntry,
   toEntries,
 } from '@/domains/analytics/ingest';
@@ -28,6 +24,9 @@ const CLAIM_MIN_IDLE_MS = 60_000;
 const SALT_TTL_SECONDS = 48 * 60 * 60;
 export const RETENTION_DAYS = 90;
 const RETENTION_BATCH = 5_000;
+/** Entries that failed MAX_CLICK_DELIVERIES times, kept for inspection / manual replay. */
+export const CLICKS_DEAD_STREAM = 'clicks:dead';
+const CLICKS_DEAD_STREAM_MAX_LEN = 100_000;
 
 // ---------------------------------------------------------------------------------------------
 // Stream access (each consumer uses its own client: XREADGROUP BLOCK holds the connection)
@@ -86,6 +85,31 @@ export async function ackClicks(client: RedisClient, ids: readonly string[]): Pr
   await client.send('XACK', [CLICKS_STREAM, CLICKS_GROUP, ...ids]);
 }
 
+/**
+ * Copies a poison entry (original fields + source id + error name) to the dead-letter stream,
+ * then acks it. A crash in between only duplicates it in the dead-letter stream.
+ */
+export async function deadLetterClick(
+  client: RedisClient,
+  entry: StreamEntry,
+  reason: string,
+): Promise<void> {
+  const fields = entry.fields.filter((field): field is string => typeof field === 'string');
+  await client.send('XADD', [
+    CLICKS_DEAD_STREAM,
+    'MAXLEN',
+    '~',
+    String(CLICKS_DEAD_STREAM_MAX_LEN),
+    '*',
+    ...(fields.length % 2 === 0 ? fields : []),
+    'source_id',
+    entry.id,
+    'error',
+    reason,
+  ]);
+  await ackClicks(client, [entry.id]);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Enrichment
 // ---------------------------------------------------------------------------------------------
@@ -107,28 +131,20 @@ async function dailySalt(day: string): Promise<string> {
   return salt;
 }
 
-export async function enrichEvents(events: readonly ClickEvent[]): Promise<EnrichedClick[]> {
-  const days = [...new Set(events.map((event) => utcDay(new Date(event.ts))))];
+/** Timestamps were validated by fromStreamFields, so utcDay cannot throw here. */
+export async function enrichEvents(batch: readonly StreamClick[]): Promise<EnrichedClick[]> {
+  const days = [...new Set(batch.map(({ event }) => utcDay(new Date(event.ts))))];
   const salts = new Map(
     await Promise.all(days.map(async (day) => [day, await dailySalt(day)] as const)),
   );
 
-  return events.map((event) =>
-    enrichClick(event, {
+  return batch.map((click) =>
+    enrichClick(click, {
       geo: lookupGeo,
       ua: parseUserAgent,
       salt: (day) => salts.get(day) ?? '',
     }),
   );
-}
-
-export function decodeEntries(entries: readonly StreamEntry[]): ClickEvent[] {
-  const events: ClickEvent[] = [];
-  for (const entry of entries) {
-    const event = fromStreamFields(entry.fields);
-    if (event) events.push(event);
-  }
-  return events;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -142,31 +158,49 @@ const byKey =
 
 /**
  * Writes a batch in a single transaction: raw clicks, atomic counter increments on `links` and
- * upserts of the daily aggregates. Rows are sorted so concurrent workers lock keys in the same
- * order (no deadlocks). Returns the number of clicks stored.
+ * upserts of the daily aggregates. Idempotent: clicks already stored (same stream id, e.g. an
+ * entry redelivered after a crash before XACK) are skipped by ON CONFLICT and counted nowhere.
+ * Every key is locked/upserted in sorted order so concurrent workers cannot deadlock. Returns the
+ * number of clicks newly stored.
  */
 export async function persistClicks(batch: readonly EnrichedClick[]): Promise<number> {
   if (batch.length === 0) return 0;
   const linkIds = [...new Set(batch.map((click) => click.linkId))];
 
   return db.transaction(async (tx) => {
-    // Links deleted after the click was published would fail the FK. KEY SHARE blocks their
-    // deletion until commit without blocking the counter UPDATE below.
+    // Links deleted after the click was published would fail the FK. Locking them (in id order)
+    // blocks their deletion until commit and serializes the counter UPDATE below across workers
+    // in a deterministic order. NO KEY UPDATE does not block FK checks of other inserts.
     const existing = await tx
       .select({ id: links.id })
       .from(links)
       .where(inArray(links.id, linkIds))
-      .for('key share');
+      .orderBy(asc(links.id))
+      .for('no key update');
     const alive = new Set(existing.map((row) => row.id));
     const kept = batch.filter((click) => alive.has(click.linkId));
     if (kept.length === 0) return 0;
 
-    const { totals, daily, dims } = aggregateClicks(kept);
+    const inserted = await tx
+      .insert(clicks)
+      .values(kept)
+      .onConflictDoNothing({ target: clicks.streamId })
+      .returning({
+        linkId: clicks.linkId,
+        ts: clicks.ts,
+        country: clicks.country,
+        browser: clicks.browser,
+        os: clicks.os,
+        device: clicks.device,
+        referrerHost: clicks.referrerHost,
+      });
+    if (inserted.length === 0) return 0;
+
+    // Only clicks inserted right now feed the counters: duplicates must not count twice.
+    const { totals, daily, dims } = aggregateClicks(inserted);
     totals.sort(byKey((row) => row.linkId));
     daily.sort(byKey((row) => `${row.linkId}|${row.day}`));
     dims.sort(byKey((row) => `${row.linkId}|${row.day}|${row.dim}|${row.value}`));
-
-    await tx.insert(clicks).values(kept);
 
     const values = sql.join(
       totals.map(
@@ -199,7 +233,7 @@ export async function persistClicks(batch: readonly EnrichedClick[]): Promise<nu
         set: { clicks: sql`${linkDailyDims.clicks} + excluded.clicks` },
       });
 
-    return kept.length;
+    return inserted.length;
   });
 }
 

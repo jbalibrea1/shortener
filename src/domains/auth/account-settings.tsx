@@ -24,17 +24,10 @@ import {
 } from '@/components/ui/card';
 import { FieldGroup } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
-import {
-  useChangeEmail,
-  useChangePassword,
-  useDeleteAccount,
-  useUpdateName,
-} from '@/domains/auth/account.queries';
+import { useChangePassword, useDeleteAccount, useUpdateName } from '@/domains/auth/account.queries';
 import type { SessionUser } from '@/domains/auth/auth.queries';
 import { authErrorMessage } from '@/domains/auth/auth-errors';
 import {
-  ChangeEmailFormSchema,
-  type ChangeEmailFormValues,
   ChangePasswordFormSchema,
   type ChangePasswordFormValues,
   DeleteAccountFormSchema,
@@ -129,45 +122,29 @@ export function ProfileCard({ user }: { user: SessionUser }) {
   );
 }
 
+// Changing the email is disabled on the server until email verification exists: without it,
+// anyone with a session could repoint an account (including an admin's) to an address they own.
 export function EmailCard({ user }: { user: SessionUser }) {
-  const changeEmail = useChangeEmail();
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors, isDirty },
-  } = useForm<ChangeEmailFormValues>({
-    resolver: typeboxResolver(ChangeEmailFormSchema),
-    defaultValues: { email: user.email },
-  });
-
-  const onSubmit = handleSubmit(({ email }) =>
-    changeEmail.mutate(email.trim(), {
-      onSuccess: () => {
-        reset({ email: email.trim() });
-        toast.success('Email actualizado');
-      },
-    }),
-  );
-
   return (
-    <SettingsCard
-      title="Email"
-      description="Lo usas para iniciar sesión."
-      onSubmit={onSubmit}
-      isPending={changeEmail.isPending}
-      disabled={!isDirty}
-      submitLabel="Cambiar email"
-    >
-      <FormError message={changeEmail.error ? authErrorMessage(changeEmail.error) : null} />
-      <TextField
-        label="Email"
-        type="email"
-        autoComplete="email"
-        error={errors.email?.message}
-        {...register('email')}
-      />
-    </SettingsCard>
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Email</h2>
+        </CardTitle>
+        <CardDescription>Lo usas para iniciar sesión.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup className="max-w-md gap-4">
+          <TextField
+            label="Email"
+            type="email"
+            value={user.email}
+            readOnly
+            description="El cambio de email estará disponible cuando se añada la verificación por correo."
+          />
+        </FieldGroup>
+      </CardContent>
+    </Card>
   );
 }
 

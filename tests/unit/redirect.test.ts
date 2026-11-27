@@ -14,7 +14,14 @@ const LINK: LinkTarget = {
   url: 'https://example.com/',
 };
 
-function setup(options: { db?: Record<string, LinkTarget>; cacheFails?: boolean } = {}) {
+interface SetupOptions {
+  db?: Record<string, LinkTarget>;
+  cacheFails?: boolean;
+  /** Runs while the Postgres lookup is in flight, to interleave concurrent writers. */
+  duringFind?: (store: Map<string, { value: string; ttl: number }>) => void;
+}
+
+function setup(options: SetupOptions = {}) {
   const store = new Map<string, { value: string; ttl: number }>();
   const published: ClickEvent[] = [];
   const dbCalls: string[] = [];
@@ -26,14 +33,18 @@ function setup(options: { db?: Record<string, LinkTarget>; cacheFails?: boolean 
         if (options.cacheFails) throw new Error('redis down');
         return store.get(key)?.value ?? null;
       },
-      set: async (key, value, ttl) => {
+      // Mirrors SET ... EX ttl [NX].
+      set: async (key, value, ttl, mode) => {
         if (options.cacheFails) throw new Error('redis down');
+        if (mode === 'if-absent' && store.has(key)) return;
         store.set(key, { value, ttl });
       },
     },
     findLink: async (code) => {
       dbCalls.push(code);
-      return options.db?.[code] ?? null;
+      const found = options.db?.[code] ?? null;
+      options.duringFind?.(store);
+      return found;
     },
     publishClick: (event) => published.push(event),
     isBot: (ua) => ua?.includes('Googlebot') ?? false,
@@ -133,5 +144,44 @@ describe('handleRedirect', () => {
       url: LINK.url,
     });
     expect(dbCalls).toEqual(['abcd123']);
+    expect(store.get('link:abcd123')?.value).toBe(JSON.stringify(LINK));
+  });
+});
+
+describe('cache fill ordering', () => {
+  // Plays the role of invalidateLinkCache: plain SET of the marker, always wins.
+  const deleteLink = (store: Map<string, { value: string; ttl: number }>) =>
+    store.set('link:abcd123', { value: NEGATIVE_CACHE_MARKER, ttl: NEGATIVE_CACHE_TTL_SECONDS });
+
+  test('a stale Postgres read cannot overwrite the marker of a deletion that landed meanwhile', async () => {
+    // The lookup still sees the link, but it is deleted (and invalidated) before the fill.
+    const { deps, store } = setup({ db: { abcd123: LINK }, duringFind: deleteLink });
+
+    expect(await handleRedirect(request('abcd123'), deps)).toEqual({
+      kind: 'redirect',
+      url: LINK.url,
+    });
+    expect(store.get('link:abcd123')?.value).toBe(NEGATIVE_CACHE_MARKER);
+    expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'not-found' });
+  });
+
+  test('a deletion after the fill replaces the cached link', async () => {
+    const { deps, store } = setup({ db: { abcd123: LINK } });
+    await handleRedirect(request('abcd123'), deps);
+    expect(store.get('link:abcd123')?.value).toBe(JSON.stringify(LINK));
+
+    deleteLink(store);
+    expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'not-found' });
+  });
+
+  test('a stale miss does not overwrite a link cached by a fresher read', async () => {
+    // Request A sees no link; meanwhile the link is created and request B caches it.
+    const { deps, store } = setup({
+      duringFind: (cache) =>
+        cache.set('link:abcd123', { value: JSON.stringify(LINK), ttl: LINK_CACHE_TTL_SECONDS }),
+    });
+
+    expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'not-found' });
+    expect(store.get('link:abcd123')?.value).toBe(JSON.stringify(LINK));
   });
 });

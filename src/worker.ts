@@ -2,12 +2,17 @@ import { hostname } from 'node:os';
 import type { RedisClient } from 'bun';
 import { closeDb } from '@/db';
 import { utcDay } from '@/domains/analytics/analytics';
-import type { StreamEntry } from '@/domains/analytics/ingest';
+import {
+  DeliveryTracker,
+  decodeEntries,
+  isPoisonError,
+  type StreamEntry,
+} from '@/domains/analytics/ingest';
 import {
   ackClicks,
   acquireRetentionLock,
   claimStaleClicks,
-  decodeEntries,
+  deadLetterClick,
   deleteExpiredClicksBatch,
   enrichEvents,
   ensureClickGroup,
@@ -18,7 +23,7 @@ import { runMetadataJob } from '@/domains/links/links.api';
 import { decodeMetadataJob, METADATA_QUEUE } from '@/domains/links/metadata-job';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
-import { closeRedis, createRedisClient, redis } from '@/lib/redis';
+import { closeRedis, connectRedis, createRedisClient, redis } from '@/lib/redis';
 import { registerShutdown } from '@/lib/shutdown';
 
 const log = logger.child({ process: 'worker' });
@@ -37,16 +42,58 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // Clicks
 // ---------------------------------------------------------------------------------------------
 
+const deliveries = new DeliveryTracker();
+
+/** Decodes, enriches and stores entries in one transaction; returns how many were new. */
+async function storeEntries(entries: readonly StreamEntry[]): Promise<number> {
+  const { clicks, invalid } = decodeEntries(entries);
+  if (invalid > 0) log.warn('Dropped malformed click entries', { invalid });
+  return persistClicks(await enrichEvents(clicks));
+}
+
+/**
+ * A batch failed on its content (not infrastructure): store entries one by one so only the bad
+ * ones are retried, and move those that keep failing to the dead-letter stream. Transient errors
+ * are rethrown so the whole batch waits for the next retry.
+ */
+async function isolatePoisonEntries(client: RedisClient, entries: StreamEntry[]): Promise<void> {
+  let retryLater = 0;
+  for (const entry of entries) {
+    try {
+      await storeEntries([entry]);
+      await ackClicks(client, [entry.id]);
+      deliveries.settle([entry.id]);
+    } catch (err) {
+      if (!isPoisonError(err)) throw err;
+      if (!deliveries.fail(entry.id)) {
+        retryLater += 1;
+        continue;
+      }
+      const reason = err instanceof Error ? err.name : 'unknown';
+      await deadLetterClick(client, entry, reason);
+      deliveries.settle([entry.id]);
+      log.error('Click entry moved to dead-letter stream', { id: entry.id, err });
+    }
+  }
+  if (retryLater > 0) throw new Error(`${retryLater} click entries failed, will retry`);
+}
+
 async function processClickEntries(client: RedisClient, entries: StreamEntry[]): Promise<void> {
   if (entries.length === 0) return;
-  const events = decodeEntries(entries);
-  const stored = await persistClicks(await enrichEvents(events));
+  const ids = entries.map((entry) => entry.id);
+  try {
+    const stored = await storeEntries(entries);
+    log.debug('Click batch stored', { read: entries.length, stored });
+  } catch (err) {
+    if (!isPoisonError(err)) throw err;
+    log.warn('Click batch rejected by the database, isolating entries', { err });
+    await isolatePoisonEntries(client, entries);
+    return;
+  }
   // Ack everything read, including malformed entries and clicks of deleted links (dropped).
-  await ackClicks(
-    client,
-    entries.map((entry) => entry.id),
-  );
-  log.debug('Click batch stored', { read: entries.length, stored });
+  // After commit: a crash in between redelivers the batch, which ON CONFLICT makes harmless.
+  await ackClicks(client, ids);
+  deliveries.settle(ids);
 }
 
 async function runClickConsumer(client: RedisClient): Promise<void> {
@@ -134,6 +181,11 @@ async function runRetentionScheduler(): Promise<void> {
 // Lifecycle
 // ---------------------------------------------------------------------------------------------
 
+// The shared client (salts, retention lock) has no offline queue: connect it before the loops.
+// Failures are retried by the loops themselves.
+await connectRedis().catch((err: unknown) => log.warn('Redis unavailable at startup', { err }));
+
+// Dedicated clients keep the offline queue: the worker would rather wait than drop a batch.
 const clickClient = createRedisClient();
 const metadataClient = createRedisClient();
 

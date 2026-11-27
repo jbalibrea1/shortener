@@ -14,9 +14,16 @@ export interface LinkTarget {
   url: string;
 }
 
+/**
+ * `if-absent` (SET NX) is used when filling the cache after a Postgres read: that read may be
+ * stale by the time the write lands, and must never replace the `__none__` marker a concurrent
+ * deletion stored (plain SET), nor a fresher entry written by another request.
+ */
+export type CacheWriteMode = 'if-absent' | 'overwrite';
+
 export interface LinkCacheStore {
   get(key: string): Promise<string | null>;
-  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+  set(key: string, value: string, ttlSeconds: number, mode: CacheWriteMode): Promise<void>;
 }
 
 export interface RedirectDeps {
@@ -73,12 +80,15 @@ export async function resolveLinkTarget(
   deps: RedirectDeps,
 ): Promise<LinkTarget | null> {
   const key = linkCacheKey(code);
+  // A corrupt entry would block every SET NX until it expires, so that one is replaced.
+  let mode: CacheWriteMode = 'if-absent';
 
   try {
     const cached = await deps.cache.get(key);
     if (cached !== null) {
       const decoded = decodeCachedLink(cached);
       if (decoded !== undefined) return decoded;
+      mode = 'overwrite';
     }
   } catch (err) {
     deps.onError('Link cache read failed', err);
@@ -88,7 +98,7 @@ export async function resolveLinkTarget(
   const value = link ? encodeCachedLink(link) : NEGATIVE_CACHE_MARKER;
   const ttl = link ? LINK_CACHE_TTL_SECONDS : NEGATIVE_CACHE_TTL_SECONDS;
   deps.cache
-    .set(key, value, ttl)
+    .set(key, value, ttl, mode)
     .catch((err: unknown) => deps.onError('Link cache write failed', err));
   return link;
 }

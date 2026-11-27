@@ -33,15 +33,6 @@ export function useUpdateName() {
   });
 }
 
-export function useChangeEmail() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (newEmail: string) => unwrapAuth(await authClient.changeEmail({ newEmail })),
-    onSuccess: () => refreshSession(queryClient),
-  });
-}
-
 export function useChangePassword() {
   return useMutation({
     mutationFn: async (input: { currentPassword: string; newPassword: string }) =>

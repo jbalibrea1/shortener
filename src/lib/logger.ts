@@ -1,4 +1,5 @@
 import { env } from '@/lib/env';
+import { serializeError } from '@/lib/serialize-error';
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 type Fields = Record<string, unknown>;
@@ -24,16 +25,11 @@ const RESET = '\x1b[0m';
 const isProduction = env.NODE_ENV === 'production';
 const minLevel: Level = isProduction ? 'info' : env.NODE_ENV === 'test' ? 'warn' : 'debug';
 
-function serialize(value: unknown): unknown {
-  if (value instanceof Error) {
-    return { name: value.name, message: value.message, stack: value.stack };
-  }
-  return value;
-}
-
+// Every Error passed in any field goes through serializeError, so no call site can leak SQL
+// parameters by logging `{ err }`.
 function normalize(fields: Fields): Fields {
   const result: Fields = {};
-  for (const [key, value] of Object.entries(fields)) result[key] = serialize(value);
+  for (const [key, value] of Object.entries(fields)) result[key] = serializeError(value);
   return result;
 }
 

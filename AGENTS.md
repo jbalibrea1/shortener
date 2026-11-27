@@ -92,10 +92,15 @@ bun run db:generate --name=descriptive-name          # Generate migration from s
 bun run db:generate --name=my-migration --custom     # Empty migration for manual SQL
 bun run db:migrate                                    # Apply migrations (USER ONLY)
 
+# Admin bootstrap (USER ONLY: writes to the database in DATABASE_URL)
+bun run admin:promote <email>                         # Give an existing user the admin role
+
 # Testing
 bun run test:unit
 bun test tests/unit/env.test.ts                       # A single file
 ```
+
+`ADMIN_EMAILS` only promotes users whose email is **verified**, and email verification is not implemented yet (sign-up creates unverified users, change-email is disabled), so today it has no effect: the first admin is created with `bun run admin:promote <email>`. Once it applies, an admin listed there who is demoted gets the role back at their next sign-in; remove them from the list first.
 
 Environment: copy `.env.example` to `.env` (Bun loads it automatically). `src/lib/env.ts` validates the environment at startup and exits if anything is missing. To try something out without a `.env`, pass the variables inline on the command line.
 
@@ -207,7 +212,7 @@ await tx
 
 ### Redirect Hot Path
 
-`GET /:code` must not query Postgres when the code is in the Redis cache, and must never wait on external work (geo-IP, metadata, writing the click). It responds with a 302 and publishes the click to the `clicks` stream without awaiting it. Deleting or modifying a link invalidates `link:{code}` in Redis.
+`GET /:code` must not query Postgres when the code is in the Redis cache, and must never wait on external work (geo-IP, metadata, writing the click). It responds with a 302 and publishes the click to the `clicks` stream without awaiting it. Deleting or modifying a link invalidates `link:{code}` in Redis. Cache fills after a Postgres read use `SET ... NX` (a stale read must never overwrite newer state); invalidation after a committed delete uses a plain `SET` of `__none__`, so it always wins. Redis calls on the request path have a ~100 ms timeout and fail open.
 
 ### Parallel Async Operations
 

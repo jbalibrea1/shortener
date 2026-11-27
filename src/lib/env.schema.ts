@@ -12,7 +12,11 @@ export const EnvSchema = t.Object({
   BETTER_AUTH_SECRET: t.String({ minLength: 32 }),
   BETTER_AUTH_URL: t.String({ minLength: 1 }),
   PUBLIC_BASE_URL: t.String({ minLength: 1 }),
-  /** Comma-separated, case-insensitive. These users become admins on sign-up and sign-in. */
+  /**
+   * Comma-separated, case-insensitive. Users with one of these emails become admins on sign-in,
+   * but only once their email is verified, which is not implemented yet: until then this is inert
+   * and the first admin is created with `bun run admin:promote <email>`.
+   */
   ADMIN_EMAILS: t.String({ default: '' }),
 });
 
@@ -73,11 +77,13 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     issues.set('ADMIN_EMAILS', `${invalidEmails} entries are not valid email addresses`);
   }
 
-  if (issues.size > 0) {
-    throw new EnvValidationError([...issues].map(([key, message]) => `${key}: ${message}`));
+  // Value.Check doubles as the type guard that narrows `candidate` to Env.
+  if (issues.size > 0 || !Value.Check(EnvSchema, candidate)) {
+    const messages = [...issues].map(([key, message]) => `${key}: ${message}`);
+    throw new EnvValidationError(messages.length > 0 ? messages : ['(root): Invalid environment']);
   }
 
-  return candidate as Env;
+  return candidate;
 }
 
 function isUrlWithProtocol(value: string, protocols: readonly string[]): boolean {

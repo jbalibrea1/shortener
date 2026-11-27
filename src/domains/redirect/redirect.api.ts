@@ -16,9 +16,19 @@ import {
   type RedirectDeps,
 } from '@/domains/redirect/redirect';
 import { logger } from '@/lib/logger';
-import { redis } from '@/lib/redis';
+import { REDIS_REQUEST_TIMEOUT_MS, redis } from '@/lib/redis';
+import { withTimeout } from '@/lib/timeout';
 
 const log = logger.child({ domain: 'redirect' });
+
+/**
+ * Upper bound of XADDs awaiting a reply. withTimeout cannot cancel a command stuck on a half-open
+ * connection, so past this many clicks are dropped instead of piling up promises in memory.
+ */
+const MAX_PENDING_PUBLISHES = 1_000;
+/** Only for logging: a slow publish never delays the response anyway. */
+const PUBLISH_TIMEOUT_MS = 1_000;
+let pendingPublishes = 0;
 
 async function findLinkTarget(code: string): Promise<LinkTarget | null> {
   const [row] = await db
@@ -30,24 +40,41 @@ async function findLinkTarget(code: string): Promise<LinkTarget | null> {
 }
 
 function publishClick(event: ClickEvent): void {
+  if (pendingPublishes >= MAX_PENDING_PUBLISHES) {
+    log.warn('Click dropped: too many pending publishes', { pending: pendingPublishes });
+    return;
+  }
+  pendingPublishes += 1;
+  const command = redis.send('XADD', [
+    CLICKS_STREAM,
+    'MAXLEN',
+    '~',
+    String(CLICKS_STREAM_MAX_LEN),
+    '*',
+    ...toStreamFields(event),
+  ]);
+  // The counter follows the command itself (not the timeout) so stuck commands stay counted.
+  const release = () => {
+    pendingPublishes -= 1;
+  };
+  void command.then(release, release);
   // Not awaited: the redirect never waits on analytics.
-  redis
-    .send('XADD', [
-      CLICKS_STREAM,
-      'MAXLEN',
-      '~',
-      String(CLICKS_STREAM_MAX_LEN),
-      '*',
-      ...toStreamFields(event),
-    ])
-    .catch((err: unknown) => log.error('Failed to publish click', { err }));
+  withTimeout(command, PUBLISH_TIMEOUT_MS, 'redis click publish').catch((err: unknown) =>
+    log.error('Failed to publish click', { err }),
+  );
 }
 
 export const redirectDeps: RedirectDeps = {
   cache: {
-    get: (key) => redis.get(key),
-    set: async (key, value, ttlSeconds) => {
-      await redis.set(key, value, 'EX', ttlSeconds);
+    get: (key) => withTimeout(redis.get(key), REDIS_REQUEST_TIMEOUT_MS, 'redis link cache read'),
+    set: async (key, value, ttlSeconds, mode) => {
+      const args =
+        mode === 'if-absent' ? ['EX', String(ttlSeconds), 'NX'] : ['EX', String(ttlSeconds)];
+      await withTimeout(
+        redis.set(key, value, ...args),
+        REDIS_REQUEST_TIMEOUT_MS,
+        'redis link cache write',
+      );
     },
   },
   findLink: findLinkTarget,
@@ -57,8 +84,9 @@ export const redirectDeps: RedirectDeps = {
 };
 
 /**
- * Called after deleting links: stores the negative marker (the codes are gone) so the next hits
- * are answered from Redis without a Postgres round trip.
+ * Called after deleting links (once the DELETE has committed): stores the negative marker so the
+ * next hits are answered from Redis without a Postgres round trip. Plain SET on purpose: it must
+ * overwrite any positive entry, while redirect cache fills use SET NX and so never undo it.
  */
 export async function invalidateLinkCache(codes: readonly string[]): Promise<void> {
   if (codes.length === 0) return;

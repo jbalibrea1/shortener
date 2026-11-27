@@ -2,10 +2,17 @@ import { app } from '@/app';
 import { closeDb } from '@/db';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
-import { closeRedis } from '@/lib/redis';
+import { closeRedis, connectRedis } from '@/lib/redis';
 import { registerShutdown } from '@/lib/shutdown';
 
 export type { App } from '@/app';
+
+try {
+  await connectRedis();
+} catch (err) {
+  // Not fatal: request paths degrade without Redis and the client keeps reconnecting.
+  logger.warn('Redis unavailable at startup', { err });
+}
 
 app.listen(env.PORT);
 

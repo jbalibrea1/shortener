@@ -1,5 +1,6 @@
 import { Elysia, type ValidationError } from 'elysia';
 import { logger } from '@/lib/logger';
+import { serializeError } from '@/lib/serialize-error';
 
 const log = logger.child({ component: 'error-handler' });
 
@@ -26,8 +27,14 @@ export const errorHandler = new Elysia({ name: 'infra.error-handler' }).onError(
     if (code === 'PARSE') return status(400, { error: 'Malformed request body', code: 'PARSE' });
     if (code === 'NOT_FOUND') return status(404, { error: 'Not found', code: 'NOT_FOUND' });
 
-    // Includes response-schema violations: those are server bugs, not client errors.
-    log.error('Unhandled error', { method: request.method, path, code, err: error });
+    // Includes response-schema violations: those are server bugs, not client errors. Path only
+    // (no query string) and a log-safe error: DB errors would otherwise carry SQL parameters.
+    log.error('Unhandled error', {
+      method: request.method,
+      path,
+      code,
+      err: serializeError(error),
+    });
     return status(500, { error: 'Internal server error', code: 'INTERNAL' });
   },
 );

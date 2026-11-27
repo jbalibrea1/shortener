@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { fromStreamFields, toStreamFields } from '@/domains/analytics/click-event';
+import { type ClickEvent, fromStreamFields, toStreamFields } from '@/domains/analytics/click-event';
 import {
   aggregateClicks,
+  DeliveryTracker,
+  decodeEntries,
   type EnrichDeps,
   type EnrichedClick,
   enrichClick,
+  isPoisonError,
   parseStreamEntries,
   referrerHost,
 } from '@/domains/analytics/ingest';
@@ -14,6 +17,7 @@ const LINK_B = '22222222-2222-4222-8222-222222222222';
 
 function click(overrides: Partial<EnrichedClick> = {}): EnrichedClick {
   return {
+    streamId: '1-0',
     linkId: LINK_A,
     ts: new Date('2026-11-27T10:00:00Z'),
     country: 'ES',
@@ -82,16 +86,20 @@ describe('enrichClick', () => {
   test('derives geo, UA, referrer host and a salted visitor hash', () => {
     const enriched = enrichClick(
       {
-        linkId: LINK_A,
-        ts: Date.parse('2026-11-27T10:00:00Z'),
-        ip: '203.0.113.7',
-        ua: 'Mozilla/5.0',
-        referrer: 'https://www.Google.com/search?q=x',
+        streamId: '1700000000000-0',
+        event: {
+          linkId: LINK_A,
+          ts: Date.parse('2026-11-27T10:00:00Z'),
+          ip: '203.0.113.7',
+          ua: 'Mozilla/5.0',
+          referrer: 'https://www.Google.com/search?q=x',
+        },
       },
       deps,
     );
 
     expect(enriched).toMatchObject({
+      streamId: '1700000000000-0',
       country: 'DE',
       city: 'Berlin',
       browser: 'Safari',
@@ -105,10 +113,11 @@ describe('enrichClick', () => {
 
   test('hash changes with the daily salt and is null without IP', () => {
     const base = { linkId: LINK_A, ip: '203.0.113.7', ua: null, referrer: null };
-    const day1 = enrichClick({ ...base, ts: Date.parse('2026-11-27T10:00:00Z') }, deps);
-    const day2 = enrichClick({ ...base, ts: Date.parse('2026-11-28T10:00:00Z') }, deps);
+    const at = (event: ClickEvent) => enrichClick({ streamId: '1-0', event }, deps);
+    const day1 = at({ ...base, ts: Date.parse('2026-11-27T10:00:00Z') });
+    const day2 = at({ ...base, ts: Date.parse('2026-11-28T10:00:00Z') });
     expect(day1.visitorHash).not.toBe(day2.visitorHash);
-    expect(enrichClick({ ...base, ip: null, ts: 1 }, deps).visitorHash).toBeNull();
+    expect(at({ ...base, ip: null, ts: 1 }).visitorHash).toBeNull();
   });
 });
 
@@ -133,6 +142,9 @@ describe('click stream encoding', () => {
   test.each([
     [['link_id', 'not-a-uuid', 'ts', '1']],
     [['link_id', LINK_A, 'ts', 'NaN']],
+    [['link_id', LINK_A, 'ts', '-5']],
+    // Finite but beyond the Date range: would make utcDay/toISOString throw downstream.
+    [['link_id', LINK_A, 'ts', '1e20']],
     [['ts', '1']],
   ])('drops malformed entries %j', (fields) => {
     expect(fromStreamFields(fields)).toBeNull();
@@ -169,5 +181,62 @@ describe('parseStreamEntries', () => {
 
   test('null (BLOCK timeout) yields nothing', () => {
     expect(parseStreamEntries(null, 'clicks')).toEqual([]);
+  });
+});
+
+describe('decodeEntries', () => {
+  test('keeps the stream id of each click and counts malformed entries', () => {
+    const good = toStreamFields({ linkId: LINK_A, ts: 1_000, ip: null, ua: null, referrer: null });
+    const { clicks, invalid } = decodeEntries([
+      { id: '5-0', fields: good },
+      { id: '5-1', fields: ['link_id', LINK_A, 'ts', '1e20'] },
+      { id: '5-2', fields: [] },
+    ]);
+    expect(clicks).toEqual([
+      { streamId: '5-0', event: { linkId: LINK_A, ts: 1_000, ip: null, ua: null, referrer: null } },
+    ]);
+    expect(invalid).toBe(2);
+  });
+});
+
+/** Shape of Bun's PostgresError: SQLSTATE in `errno`. */
+function pgError(errno: string): Error {
+  return Object.assign(new Error('pg'), { code: 'ERR_POSTGRES_SERVER_ERROR', errno });
+}
+
+describe('isPoisonError', () => {
+  test.each([
+    ['data exception', pgError('22007'), true],
+    ['integrity violation', pgError('23503'), true],
+    ['wrapped by drizzle', new Error('Failed query', { cause: pgError('22P02') }), true],
+    ['invalid Date in our code', new RangeError('Invalid time value'), true],
+    ['deadlock (retryable)', pgError('40P01'), false],
+    [
+      'connection lost',
+      Object.assign(new Error('closed'), { code: 'ERR_POSTGRES_CONNECTION_CLOSED' }),
+      false,
+    ],
+    ['redis down', new Error('Connection closed'), false],
+    ['not an error', 'boom', false],
+  ])('%s -> %p', (_, err, expected) => {
+    expect(isPoisonError(err)).toBe(expected);
+  });
+});
+
+describe('DeliveryTracker', () => {
+  test('reports the limit on the Nth failure of the same id', () => {
+    const tracker = new DeliveryTracker(3);
+    expect(tracker.fail('1-0')).toBe(false);
+    expect(tracker.fail('1-0')).toBe(false);
+    expect(tracker.fail('2-0')).toBe(false);
+    expect(tracker.fail('1-0')).toBe(true);
+  });
+
+  test('settled ids start over and are not retained', () => {
+    const tracker = new DeliveryTracker(2);
+    tracker.fail('1-0');
+    tracker.settle(['1-0']);
+    expect(tracker.size).toBe(0);
+    expect(tracker.fail('1-0')).toBe(false);
   });
 });

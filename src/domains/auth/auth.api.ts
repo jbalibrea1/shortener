@@ -7,7 +7,8 @@ import { db } from '@/db';
 import { account, session, user, verification } from '@/db/schema';
 import { adminDemotionTarget, LAST_ADMIN_MESSAGE } from '@/domains/auth/admin-guard';
 import { ADMIN_ROLE, hasAdminRole } from '@/domains/auth/roles.shared';
-import { invalidateUserLinkCaches } from '@/domains/links/links.api';
+import { listUserLinkCodes } from '@/domains/links/links.api';
+import { invalidateLinkCache } from '@/domains/redirect/redirect.api';
 import { CLIENT_IP_HEADER } from '@/lib/client-ip';
 import { isListedEmail, parseEmailList } from '@/lib/email-list';
 import { env } from '@/lib/env';
@@ -34,8 +35,9 @@ async function countActiveAdmins(): Promise<number> {
 }
 
 /**
- * Promotes `userId` to admin when their email is in ADMIN_EMAILS and they are not one yet.
- * A single conditional UPDATE, so concurrent sign-ins cannot race on a read-then-write.
+ * Promotes `userId` to admin when their email is in ADMIN_EMAILS, is verified, and they are not
+ * one yet. Unverified addresses never count: anyone can sign up with any email. A single
+ * conditional UPDATE, so concurrent sign-ins cannot race on a read-then-write.
  */
 async function promoteListedAdmin(userId: string): Promise<void> {
   if (ADMIN_EMAILS.size === 0) return;
@@ -45,6 +47,7 @@ async function promoteListedAdmin(userId: string): Promise<void> {
     .where(
       and(
         eq(user.id, userId),
+        eq(user.emailVerified, true),
         sql`lower(${user.email}) in (${sql.join(
           [...ADMIN_EMAILS].map((email) => sql`${email}`),
           sql`, `,
@@ -55,6 +58,14 @@ async function promoteListedAdmin(userId: string): Promise<void> {
     .returning({ id: user.id });
   if (promoted.length > 0) log.info('User promoted to admin via ADMIN_EMAILS', { userId });
 }
+
+/**
+ * Codes of the links of users being deleted, collected in `user.delete.before` (the links still
+ * exist) and invalidated in `user.delete.after`, which runs after the DELETE commits: invalidating
+ * earlier would let a redirect re-cache a link the uncommitted DELETE is about to remove. An entry
+ * left by a failed deletion is overwritten by the next attempt.
+ */
+const pendingUserLinkCodes = new Map<string, string[]>();
 
 /**
  * Rejects the operation if `userId` is the only active admin. Read-only check: two admins
@@ -91,16 +102,18 @@ export const auth = betterAuth({
     autoSignIn: true,
   },
   user: {
-    // No email verification is configured, so unverified users change email directly.
-    changeEmail: { enabled: true, updateEmailWithoutVerification: true },
+    // Disabled until an email sender exists: changing email without proving ownership of the
+    // new address would let anyone claim any address (and with it ADMIN_EMAILS).
+    changeEmail: { enabled: false },
     deleteUser: { enabled: true },
   },
   databaseHooks: {
     user: {
       create: {
-        // Runs after the admin plugin's hook (which sets defaultRole), so this one wins.
+        // Runs after the admin plugin's hook (which sets defaultRole), so this one wins. Sign-up
+        // creates unverified users, so today this only fires for pre-verified creations.
         before: async (data) => {
-          if (!isListedEmail(data.email, ADMIN_EMAILS)) return;
+          if (data.emailVerified !== true || !isListedEmail(data.email, ADMIN_EMAILS)) return;
           return { data: { ...data, role: ADMIN_ROLE } };
         },
       },
@@ -109,7 +122,13 @@ export const auth = betterAuth({
         before: async (target) => {
           await assertNotLastAdmin(target.id);
           // Links and clicks go away by FK cascade; their redirect cache entries must too.
-          await invalidateUserLinkCaches(target.id);
+          pendingUserLinkCodes.set(target.id, await listUserLinkCodes(target.id));
+        },
+        // Better Auth queues this until the deletion's transaction has committed.
+        after: async (target) => {
+          const codes = pendingUserLinkCodes.get(target.id) ?? [];
+          pendingUserLinkCodes.delete(target.id);
+          await invalidateLinkCache(codes);
         },
       },
     },
@@ -144,8 +163,9 @@ export const auth = betterAuth({
         try {
           return await consumeRateLimit(`rl:auth:${key}`, rule.window, rule.max);
         } catch (err) {
-          // Fail open: a Redis outage must not lock every user out of their account.
-          log.error('Auth rate limit storage failed', { err });
+          // Fail open (also on timeout): a Redis outage must neither lock every user out of their
+          // account nor hang sign-in.
+          log.error('Auth rate limit storage failed, allowing request', { err });
           return { allowed: true, retryAfter: null };
         }
       },

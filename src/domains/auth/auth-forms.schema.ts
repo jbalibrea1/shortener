@@ -37,9 +37,6 @@ export type RegisterFormValues = Static<typeof RegisterFormSchema>;
 export const ProfileFormSchema = Type.Object({ name: Name });
 export type ProfileFormValues = Static<typeof ProfileFormSchema>;
 
-export const ChangeEmailFormSchema = Type.Object({ email: Email });
-export type ChangeEmailFormValues = Static<typeof ChangeEmailFormSchema>;
-
 export const ChangePasswordFormSchema = Type.Object({
   currentPassword: RequiredPassword,
   newPassword: NewPassword,
