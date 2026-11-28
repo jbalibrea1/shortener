@@ -1,11 +1,10 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
-import { BarChart3Icon, Link2Icon } from 'lucide-react';
+import { createFileRoute } from '@tanstack/react-router';
+import { Link2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import { LoadMoreButton } from '@/components/shared/load-more-button';
 import { PageHeader } from '@/components/shared/page-header';
 import { QueryError } from '@/components/shared/query-error';
-import { Button } from '@/components/ui/button';
 import {
   Empty,
   EmptyContent,
@@ -15,8 +14,7 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty';
 import { CreateLinkDialog } from '@/domains/links/create-link-dialog';
-import { DeleteLinkButton } from '@/domains/links/delete-link-button';
-import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
+import { LinkRowActions } from '@/domains/links/link-row-actions';
 import { linksInfiniteQueryOptions, useDeleteLink } from '@/domains/links/links.queries';
 import { LinksTable, LinksTableSkeleton } from '@/domains/links/links-table';
 import { errorMessage } from '@/lib/errors';
@@ -52,7 +50,7 @@ function LinksPage() {
       ) : linksQuery.isError ? (
         <QueryError error={linksQuery.error} onRetry={() => void linksQuery.refetch()} />
       ) : links.length === 0 ? (
-        <Empty className="border">
+        <Empty className="border bg-card">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <Link2Icon aria-hidden="true" />
@@ -70,20 +68,12 @@ function LinksPage() {
             caption="Tus enlaces"
             links={links}
             actions={(link) => (
-              <>
-                <LinkQrDialog shortUrl={link.shortUrl} code={link.code} />
-                <Button variant="ghost" size="icon-sm" asChild>
-                  <Link
-                    to="/dashboard/links/$code"
-                    params={{ code: link.code }}
-                    aria-label={`Estadísticas de ${link.code}`}
-                    title="Estadísticas"
-                  >
-                    <BarChart3Icon aria-hidden="true" />
-                  </Link>
-                </Button>
-                <DeleteLinkButton shortUrl={link.shortUrl} onConfirm={() => onDelete(link.code)} />
-              </>
+              <LinkRowActions
+                link={link}
+                showStats
+                isDeleting={deleteLink.isPending && deleteLink.variables === link.code}
+                onDelete={() => onDelete(link.code)}
+              />
             )}
           />
           <LoadMoreButton

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
-import { ArrowLeftIcon, ExternalLinkIcon, LinkIcon } from 'lucide-react';
+import { CalendarIcon, ExternalLinkIcon, LinkIcon, MousePointerClickIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { CopyButton } from '@/components/shared/copy-button';
 import { PageHeader } from '@/components/shared/page-header';
@@ -44,7 +44,7 @@ function isNotFound(error: unknown): boolean {
 
 function LinkNotFound() {
   return (
-    <Empty className="border">
+    <Empty className="border bg-card">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <LinkIcon aria-hidden="true" />
@@ -79,36 +79,41 @@ function LinkHeader({ link }: { link: LinkItem }) {
   return (
     <PageHeader
       title={
-        <span className="flex items-center gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-mono">{displayShortUrl(link.shortUrl)}</span>
           <CopyButton
             value={link.shortUrl}
             label="Copiar enlace corto"
             variant="ghost"
             size="icon-sm"
+            className="text-muted-foreground"
           />
         </span>
       }
       description={
-        <div className="flex min-w-0 flex-col gap-1 text-sm">
+        <div className="flex min-w-0 flex-col gap-1.5">
           {link.title && <span className="truncate font-medium text-foreground">{link.title}</span>}
           <a
             href={link.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline"
+            className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:text-foreground hover:underline"
             title={link.url}
           >
             <span className="truncate">{link.url}</span>
             <ExternalLinkIcon className="size-3.5 shrink-0" aria-hidden="true" />
           </a>
-          <span>
-            Creado el <time dateTime={link.createdAt}>{formatDate(link.createdAt)}</time>
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarIcon className="size-3.5" aria-hidden="true" />
+              Creado el <time dateTime={link.createdAt}>{formatDate(link.createdAt)}</time>
+            </span>
             {link.lastClickAt && (
-              <>
-                {' · '}Último clic:{' '}
+              <span className="inline-flex items-center gap-1.5">
+                <MousePointerClickIcon className="size-3.5" aria-hidden="true" />
+                Último clic:{' '}
                 <time dateTime={link.lastClickAt}>{formatDateTime(link.lastClickAt)}</time>
-              </>
+              </span>
             )}
           </span>
         </div>
@@ -116,6 +121,12 @@ function LinkHeader({ link }: { link: LinkItem }) {
       actions={
         <>
           <LinkQrDialog shortUrl={link.shortUrl} code={link.code} showLabel />
+          <Button variant="outline" asChild>
+            <a href={link.shortUrl} target="_blank" rel="noopener noreferrer">
+              <ExternalLinkIcon aria-hidden="true" data-icon="inline-start" />
+              Abrir
+            </a>
+          </Button>
           <DeleteLinkButton
             shortUrl={link.shortUrl}
             onConfirm={onDelete}
@@ -141,17 +152,11 @@ function LinkDetailPage() {
 
   return (
     <>
-      <Button variant="ghost" size="sm" asChild className="self-start">
-        <Link to="/dashboard/links">
-          <ArrowLeftIcon aria-hidden="true" data-icon="inline-start" />
-          Enlaces
-        </Link>
-      </Button>
-
       {linkQuery.isPending ? (
         <div className="flex flex-col gap-2">
-          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-8 w-64 max-w-full" />
           <Skeleton className="h-5 w-96 max-w-full" />
+          <Skeleton className="h-4 w-48" />
         </div>
       ) : linkQuery.isError ? (
         <QueryError error={linkQuery.error} onRetry={() => void linkQuery.refetch()} />
@@ -159,7 +164,8 @@ function LinkDetailPage() {
         <LinkHeader link={linkQuery.data} />
       )}
 
-      <div className="flex justify-end">
+      <div className="flex flex-col gap-3 border-t pt-6 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-lg font-semibold tracking-tight">Estadísticas</h2>
         <RangeSelect
           value={days}
           onChange={(next) => void navigate({ search: { days: next }, replace: true })}

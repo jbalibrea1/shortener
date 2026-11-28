@@ -1,4 +1,4 @@
-import { GlobeIcon, MousePointerClickIcon } from 'lucide-react';
+import { MousePointerClickIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CopyButton } from '@/components/shared/copy-button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/table';
 import type { LinkItem } from '@/domains/links/links.queries';
 import { displayHost, displayShortUrl, formatDate, formatNumber } from '@/lib/format';
+import { cn } from '@/lib/utils';
 
 type Column<T> = {
   header: string;
@@ -21,29 +22,29 @@ type Column<T> = {
 
 type LinksTableProps<T extends LinkItem> = {
   links: T[];
-  /** Row actions (QR, stats, delete...). */
+  /** Row actions (usually a `LinkRowActions` menu). */
   actions: (link: T) => ReactNode;
   /** Extra columns inserted before "Clics" (e.g. the owner in the admin view). */
   extraColumns?: Column<T>[];
   caption: string;
 };
 
+const shortLinkClass =
+  'truncate rounded-sm font-mono font-medium text-foreground underline-offset-4 decoration-primary decoration-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50';
+
 function Destination({ link }: { link: LinkItem }) {
   return (
-    <div className="flex min-w-0 items-start gap-2">
-      <GlobeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <div className="flex min-w-0 flex-col">
-        <span className="truncate font-medium">{link.title ?? displayHost(link.url)}</span>
-        <a
-          href={link.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={link.url}
-          className="truncate text-xs text-muted-foreground underline-offset-4 hover:underline"
-        >
-          {link.url}
-        </a>
-      </div>
+    <div className="flex min-w-0 flex-col">
+      <span className="truncate text-sm">{link.title ?? displayHost(link.url)}</span>
+      <a
+        href={link.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={link.url}
+        className="truncate text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+      >
+        {link.url}
+      </a>
     </div>
   );
 }
@@ -68,15 +69,12 @@ function LinkCards<T extends LinkItem>({
       {links.map((link) => (
         <li
           key={link.code}
-          className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm shadow-xs"
+          className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm"
           data-testid={`link-card-${link.code}`}
         >
           <div className="flex items-start gap-2">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <ShortLink
-                link={link}
-                className="truncate font-mono text-base font-semibold text-primary underline-offset-4 hover:underline"
-              />
+              <ShortLink link={link} className={cn(shortLinkClass, 'text-base')} />
               <Destination link={link} />
             </div>
             <CopyButton
@@ -129,58 +127,65 @@ export function LinksTable<T extends LinkItem>({
   return (
     <>
       <LinkCards links={links} actions={actions} extraColumns={extraColumns} caption={caption} />
-      <div className="hidden overflow-hidden rounded-xl border bg-card shadow-xs md:block">
+      <div className="hidden overflow-hidden rounded-xl border bg-card md:block">
         <Table className="table-fixed">
           <caption className="sr-only">{caption}</caption>
-          <TableHeader className="bg-muted/50">
+          <TableHeader className="bg-muted/60">
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-60 pl-4">Enlace corto</TableHead>
-              <TableHead>Destino</TableHead>
+              <TableHead className="w-56 pl-4 text-xs font-medium text-muted-foreground lg:w-64">
+                Enlace corto
+              </TableHead>
+              <TableHead className="text-xs font-medium text-muted-foreground">Destino</TableHead>
               {extraColumns.map((column) => (
-                <TableHead key={column.header} className={column.className}>
+                <TableHead
+                  key={column.header}
+                  className={cn('text-xs font-medium text-muted-foreground', column.className)}
+                >
                   {column.header}
                 </TableHead>
               ))}
-              <TableHead className="w-20 text-right">Clics</TableHead>
-              <TableHead className="hidden w-32 lg:table-cell">Creado</TableHead>
-              <TableHead className="w-32 pr-4 text-right">
+              <TableHead className="w-20 text-right text-xs font-medium text-muted-foreground">
+                Clics
+              </TableHead>
+              <TableHead className="hidden w-32 text-xs font-medium text-muted-foreground lg:table-cell">
+                Creado
+              </TableHead>
+              <TableHead className="w-14 pr-4">
                 <span className="sr-only">Acciones</span>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {links.map((link) => (
-              <TableRow key={link.code} data-testid={`link-row-${link.code}`}>
-                <TableCell className="pl-4">
+              <TableRow key={link.code} data-testid={`link-row-${link.code}`} className="group/row">
+                <TableCell className="py-3 pl-4">
                   <div className="flex min-w-0 items-center gap-1">
-                    <ShortLink
-                      link={link}
-                      className="truncate font-mono text-sm font-medium text-primary underline-offset-4 hover:underline"
-                    />
+                    <ShortLink link={link} className={cn(shortLinkClass, 'text-sm')} />
                     <CopyButton
                       value={link.shortUrl}
                       label="Copiar enlace corto"
                       variant="ghost"
                       size="icon-xs"
+                      className="text-muted-foreground opacity-70 group-hover/row:opacity-100 focus-visible:opacity-100"
                     />
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="py-3">
                   <Destination link={link} />
                 </TableCell>
                 {extraColumns.map((column) => (
-                  <TableCell key={column.header} className={column.className}>
+                  <TableCell key={column.header} className={cn('py-3', column.className)}>
                     {column.cell(link)}
                   </TableCell>
                 ))}
-                <TableCell className="text-right font-medium tabular-nums">
+                <TableCell className="py-3 text-right font-medium tabular-nums">
                   {formatNumber(link.totalClicks)}
                 </TableCell>
-                <TableCell className="hidden text-muted-foreground lg:table-cell">
+                <TableCell className="hidden py-3 text-muted-foreground lg:table-cell">
                   <time dateTime={link.createdAt}>{formatDate(link.createdAt)}</time>
                 </TableCell>
-                <TableCell className="pr-4">
-                  <div className="flex justify-end gap-1">{actions(link)}</div>
+                <TableCell className="py-3 pr-4">
+                  <div className="flex justify-end">{actions(link)}</div>
                 </TableCell>
               </TableRow>
             ))}
@@ -202,7 +207,7 @@ export function LinksTableSkeleton({ rows = 5 }: { rows?: number }) {
             <Skeleton className="h-4 w-full" />
             <div className="flex justify-between border-t pt-3">
               <Skeleton className="h-4 w-24" />
-              <Skeleton className="h-8 w-28" />
+              <Skeleton className="size-8" />
             </div>
           </div>
         ))}
@@ -210,14 +215,14 @@ export function LinksTableSkeleton({ rows = 5 }: { rows?: number }) {
       <div className="hidden overflow-hidden rounded-xl border bg-card md:block">
         <Skeleton className="h-10 rounded-none" />
         {items.map((index) => (
-          <div key={index} className="flex items-center gap-4 border-t px-4 py-3">
-            <Skeleton className="h-4 w-36" />
+          <div key={index} className="flex items-center gap-4 border-t px-4 py-3.5">
+            <Skeleton className="h-4 w-40" />
             <div className="flex flex-1 flex-col gap-1.5">
               <Skeleton className="h-4 w-1/3" />
               <Skeleton className="h-3 w-2/3" />
             </div>
             <Skeleton className="h-4 w-10" />
-            <Skeleton className="h-8 w-24" />
+            <Skeleton className="size-8" />
           </div>
         ))}
       </div>

@@ -1,13 +1,15 @@
-import {
-  Link2Icon,
-  type LucideIcon,
-  MousePointerClickIcon,
-  SigmaIcon,
-  TrendingDownIcon,
-  TrendingUpIcon,
-} from 'lucide-react';
+import { MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
 import { lazy, type ReactNode, Suspense } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { AnalyticsSummary as AnalyticsSummaryData } from '@/domains/analytics/analytics.queries';
 import type { LinkDimension } from '@/domains/analytics/dimensions.shared';
@@ -21,117 +23,156 @@ const ClicksChart = lazy(() => import('@/domains/analytics/clicks-chart'));
 
 const BREAKDOWN_ORDER: LinkDimension[] = ['country', 'referrer', 'browser', 'os', 'device'];
 
-type Stat = { label: string; value: number; hint?: string; icon?: LucideIcon };
+const averageFormat = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 });
+
+type Stat = { label: string; value: number; hint?: string };
 
 type AnalyticsSummaryProps = {
   data: AnalyticsSummaryData;
-  /** Extra metric card (e.g. number of links in the overview). */
+  /** Extra metric card (e.g. number of links in the overview). Replaces "Mejor día". */
   extraStat?: Stat;
   /** True while a new range is loading (previous data is kept on screen). */
   isRefreshing?: boolean;
 };
 
-function Trend({ trend }: { trend: number | null }) {
-  if (trend === null) return <span>Sin datos del periodo anterior</span>;
-  const up = trend >= 0;
-  const Icon = up ? TrendingUpIcon : TrendingDownIcon;
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
-      <span
-        className={cn(
-          'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium',
-          up ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive',
-        )}
-      >
-        <Icon className="size-3.5" aria-hidden="true" />
-        {formatTrend(trend)}
-      </span>
-      <span>
-        <span className="sr-only">respecto al</span>
-        <span aria-hidden="true">vs.</span> periodo anterior
-      </span>
-    </span>
-  );
-}
+/** shadcn "section cards": soft gold-to-card gradient in light mode, flat card in dark mode. */
+const SECTION_CARDS_CLASS =
+  'grid grid-cols-2 gap-3 @xl/main:gap-4 @5xl/main:grid-cols-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card dark:*:data-[slot=card]:bg-card';
 
 function StatCard({
   label,
   value,
-  icon: Icon,
-  className,
-  children,
+  badge,
+  headline,
+  detail,
 }: {
   label: string;
-  value: number;
-  icon: LucideIcon;
-  className?: string;
-  children?: ReactNode;
+  value: ReactNode;
+  badge?: ReactNode;
+  headline: ReactNode;
+  detail: ReactNode;
 }) {
   return (
-    <Card size="sm" className={className}>
-      <CardHeader className="grid-cols-[1fr_auto]">
-        <CardDescription className="font-medium">{label}</CardDescription>
-        <span
-          className="col-start-2 row-span-2 row-start-1 hidden size-9 items-center sm:flex justify-center rounded-lg bg-primary/10 text-primary"
-          aria-hidden="true"
-        >
-          <Icon className="size-4.5" />
-        </span>
-        <CardTitle className="col-start-1 text-3xl font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-3xl">
-          {formatNumber(value)}
+    // Two per row on phones: tighter padding there so the numbers keep room.
+    <Card className="@container/card gap-3 @max-xl/main:[--card-spacing:--spacing(4)] @xl/main:gap-4">
+      <CardHeader>
+        <CardDescription>{label}</CardDescription>
+        <CardTitle className="text-2xl font-semibold tracking-tight tabular-nums @[250px]/card:text-3xl">
+          {value}
         </CardTitle>
+        {badge && <CardAction>{badge}</CardAction>}
       </CardHeader>
-      {children && <CardContent className="text-xs text-muted-foreground">{children}</CardContent>}
+      <CardFooter className="flex-col items-start gap-1 text-sm">
+        <div className="line-clamp-2 text-xs text-muted-foreground @[250px]/card:line-clamp-1 @[250px]/card:text-sm @[250px]/card:font-medium @[250px]/card:text-foreground">
+          {headline}
+        </div>
+        <div className="hidden text-muted-foreground @[250px]/card:block">{detail}</div>
+      </CardFooter>
     </Card>
   );
 }
 
+function TrendBadge({ trend }: { trend: number | null }) {
+  if (trend === null) return null;
+  const Icon = trend > 0 ? TrendingUpIcon : trend < 0 ? TrendingDownIcon : MinusIcon;
+  return (
+    <Badge variant="outline" className="tabular-nums">
+      <Icon aria-hidden="true" />
+      <span className="sr-only">Variación respecto al periodo anterior: </span>
+      {formatTrend(trend)}
+    </Badge>
+  );
+}
+
+function trendHeadline(trend: number | null): string {
+  if (trend === null) return 'Sin datos del periodo anterior';
+  if (trend > 0) return 'Al alza frente al periodo anterior';
+  if (trend < 0) return 'A la baja frente al periodo anterior';
+  return 'Igual que el periodo anterior';
+}
+
 export function AnalyticsSummary({ data, extraStat, isRefreshing = false }: AnalyticsSummaryProps) {
   const rangeLabel = `${formatDay(data.range.from)} – ${formatDay(data.range.to)}`;
+  const average = data.range.days > 0 ? data.totalClicks / data.range.days : 0;
+  const peak = data.series.reduce<(typeof data.series)[number] | null>(
+    (best, point) => (point.clicks > (best?.clicks ?? 0) ? point : best),
+    null,
+  );
+
+  const totalCard = (
+    <StatCard
+      label="Clics totales"
+      value={formatNumber(data.allTimeClicks)}
+      headline="Desde la creación"
+      detail="Todos los clics registrados"
+    />
+  );
 
   return (
     <div
-      className={cn('flex flex-col gap-4 transition-opacity', isRefreshing && 'opacity-60')}
+      className={cn(
+        'flex flex-col gap-4 transition-opacity md:gap-6',
+        isRefreshing && 'opacity-60',
+      )}
       aria-busy={isRefreshing}
     >
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+      <div className={SECTION_CARDS_CLASS}>
         <StatCard
           label={`Clics en ${data.range.days} días`}
-          value={data.totalClicks}
-          icon={MousePointerClickIcon}
-        >
-          <Trend trend={data.trend} />
-        </StatCard>
-        <StatCard label="Clics totales" value={data.allTimeClicks} icon={SigmaIcon}>
-          Desde la creación
-        </StatCard>
-        {extraStat && (
-          <StatCard
-            label={extraStat.label}
-            value={extraStat.value}
-            icon={extraStat.icon ?? Link2Icon}
-            className="col-span-2 lg:col-span-1"
-          >
-            {extraStat.hint}
-          </StatCard>
+          value={formatNumber(data.totalClicks)}
+          badge={<TrendBadge trend={data.trend} />}
+          headline={trendHeadline(data.trend)}
+          detail={rangeLabel}
+        />
+        <StatCard
+          label="Media diaria"
+          value={averageFormat.format(average)}
+          headline="Clics por día"
+          detail={`Promedio de ${data.range.days} días`}
+        />
+        {extraStat ? (
+          <>
+            {totalCard}
+            <StatCard
+              label={extraStat.label}
+              value={formatNumber(extraStat.value)}
+              headline={extraStat.hint ?? extraStat.label}
+              detail="Creados con tu cuenta"
+            />
+          </>
+        ) : (
+          <>
+            <StatCard
+              label="Mejor día"
+              value={formatNumber(peak?.clicks ?? 0)}
+              headline={peak ? formatDay(peak.day, 'long') : 'Sin clics en este periodo'}
+              detail="Máximo de clics en un día"
+            />
+            {totalCard}
+          </>
         )}
       </div>
 
-      <Card>
+      <Card className="@container/card">
         <CardHeader>
           <CardTitle>
             <h2>Clics por día</h2>
           </CardTitle>
-          <CardDescription>{rangeLabel} (UTC)</CardDescription>
+          <CardDescription>
+            {rangeLabel} <span className="text-muted-foreground/80">· UTC</span>
+          </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="px-2 sm:px-6">
           <Suspense fallback={<Skeleton className="h-64 w-full rounded-lg" />}>
             <ClicksChart series={data.series} />
           </Suspense>
         </CardContent>
       </Card>
 
-      <section aria-label="Desglose de clics" className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <section
+        aria-label="Desglose de clics"
+        className="grid gap-4 @3xl/main:grid-cols-2 @5xl/main:grid-cols-3"
+      >
         {BREAKDOWN_ORDER.map((dimension) => (
           <TopList
             key={dimension}
@@ -147,26 +188,26 @@ export function AnalyticsSummary({ data, extraStat, isRefreshing = false }: Anal
 
 function StatCardSkeleton() {
   return (
-    <Card size="sm">
-      <CardHeader className="grid-cols-[1fr_auto]">
+    <Card className="gap-4">
+      <CardHeader>
         <Skeleton className="h-4 w-24" />
-        <Skeleton className="col-start-2 row-span-2 row-start-1 hidden size-9 rounded-lg sm:block" />
         <Skeleton className="mt-1 h-8 w-20" />
       </CardHeader>
-      <CardContent>
-        <Skeleton className="h-3 w-32" />
-      </CardContent>
+      <CardFooter className="flex-col items-start gap-2">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-4 w-28" />
+      </CardFooter>
     </Card>
   );
 }
 
 function TopListSkeleton() {
   return (
-    <Card size="sm">
+    <Card>
       <CardHeader>
         <Skeleton className="h-4 w-24" />
       </CardHeader>
-      <CardContent className="gap-1">
+      <CardContent className="gap-2">
         <Skeleton className="h-8 w-full" />
         <Skeleton className="h-8 w-3/4" />
         <Skeleton className="h-8 w-1/2" />
@@ -179,12 +220,13 @@ function TopListSkeleton() {
 export function AnalyticsSummarySkeleton() {
   return (
     <div
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-4 md:gap-6"
       role="status"
       aria-busy="true"
       aria-label="Cargando estadísticas"
     >
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 @xl/main:gap-4 @5xl/main:grid-cols-4">
+        <StatCardSkeleton />
         <StatCardSkeleton />
         <StatCardSkeleton />
         <StatCardSkeleton />
@@ -198,7 +240,7 @@ export function AnalyticsSummarySkeleton() {
           <Skeleton className="h-64 w-full rounded-lg" />
         </CardContent>
       </Card>
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-4 @3xl/main:grid-cols-2 @5xl/main:grid-cols-3">
         <TopListSkeleton />
         <TopListSkeleton />
         <TopListSkeleton />

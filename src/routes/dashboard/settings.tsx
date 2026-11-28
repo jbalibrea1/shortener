@@ -20,7 +20,7 @@ function SettingsPage() {
   return (
     <>
       <PageHeader title="Ajustes" description="Gestiona tu perfil y tu cuenta." />
-      <div className="flex flex-col gap-6">
+      <div className="flex max-w-3xl flex-col gap-6">
         <ProfileCard user={user} />
         <EmailCard user={user} />
         <PasswordCard />

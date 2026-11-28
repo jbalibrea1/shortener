@@ -230,7 +230,7 @@ export function AdminUsersPanel() {
       ) : usersQuery.isError ? (
         <QueryError error={usersQuery.error} onRetry={() => void usersQuery.refetch()} />
       ) : users.length === 0 ? (
-        <Empty className="border">
+        <Empty className="border bg-card">
           <EmptyHeader>
             <EmptyTitle>Sin resultados</EmptyTitle>
             <EmptyDescription>Ningún usuario coincide con «{term}».</EmptyDescription>
@@ -238,16 +238,16 @@ export function AdminUsersPanel() {
         </Empty>
       ) : (
         <>
-          <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+          <div className="overflow-hidden rounded-xl border bg-card">
             <Table>
               <caption className="sr-only">Usuarios</caption>
-              <TableHeader className="bg-muted/50">
+              <TableHeader className="bg-muted/60 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead>Usuario</TableHead>
+                  <TableHead className="pl-4">Usuario</TableHead>
                   <TableHead>Rol</TableHead>
                   <TableHead>Estado</TableHead>
-                  <TableHead>Alta</TableHead>
-                  <TableHead className="text-right">
+                  <TableHead className="hidden sm:table-cell">Alta</TableHead>
+                  <TableHead className="w-14 pr-4 text-right">
                     <span className="sr-only">Acciones</span>
                   </TableHead>
                 </TableRow>
@@ -257,7 +257,7 @@ export function AdminUsersPanel() {
                   const isSelf = user.id === currentUser?.id;
                   return (
                     <TableRow key={user.id} data-testid={`user-row-${user.email}`}>
-                      <TableCell>
+                      <TableCell className="py-3 pl-4">
                         <div className="flex min-w-0 flex-col">
                           <span className="truncate font-medium">
                             {user.name || 'Sin nombre'}
@@ -269,7 +269,7 @@ export function AdminUsersPanel() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge variant={isAdmin(user) ? 'default' : 'outline'}>
+                        <Badge variant={isAdmin(user) ? 'default' : 'secondary'}>
                           {isAdmin(user) ? 'Admin' : 'Usuario'}
                         </Badge>
                       </TableCell>
@@ -277,13 +277,15 @@ export function AdminUsersPanel() {
                         {user.banned ? (
                           <Badge variant="destructive">Bloqueado</Badge>
                         ) : (
-                          <Badge variant="secondary">Activo</Badge>
+                          <Badge variant="outline" className="text-muted-foreground">
+                            Activo
+                          </Badge>
                         )}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="hidden text-muted-foreground sm:table-cell">
                         {formatDate(user.createdAt)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="pr-4">
                         <div className="flex justify-end">
                           <UserActions
                             user={user}

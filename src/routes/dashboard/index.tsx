@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { Link2Icon } from 'lucide-react';
+import { ArrowRightIcon, Link2Icon } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { QueryError } from '@/components/shared/query-error';
 import { Button } from '@/components/ui/button';
@@ -54,7 +54,7 @@ function DashboardOverviewPage() {
       ) : overview.isError ? (
         <QueryError error={overview.error} onRetry={() => void overview.refetch()} />
       ) : hasNoLinks ? (
-        <Empty className="border">
+        <Empty className="border bg-card">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <Link2Icon aria-hidden="true" />
@@ -75,9 +75,12 @@ function DashboardOverviewPage() {
             isRefreshing={overview.isPlaceholderData}
             extraStat={{ label: 'Enlaces', value: overview.data.links, hint: 'Enlaces activos' }}
           />
-          <div className="flex justify-end">
+          <div className="flex justify-center sm:justify-end">
             <Button variant="outline" asChild>
-              <Link to="/dashboard/links">Ver todos los enlaces</Link>
+              <Link to="/dashboard/links">
+                Ver todos los enlaces
+                <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
+              </Link>
             </Button>
           </div>
         </>

@@ -4,11 +4,13 @@ import { cn } from '@/lib/utils';
 
 type LogoProps = {
   className?: string;
+  /** E.g. `sr-only` in the collapsed sidebar, so the link keeps its accessible name. */
+  wordmarkClassName?: string;
   onClick?: () => void;
 };
 
 /** Brand mark + wordmark, linking home. */
-export function Logo({ className, onClick }: LogoProps) {
+export function Logo({ className, wordmarkClassName, onClick }: LogoProps) {
   return (
     <Link
       to="/"
@@ -19,12 +21,12 @@ export function Logo({ className, onClick }: LogoProps) {
       )}
     >
       <span
-        className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs"
+        className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
         aria-hidden="true"
       >
-        <Link2Icon className="size-4" />
+        <Link2Icon className="size-4" strokeWidth={2.25} />
       </span>
-      Shortener
+      <span className={cn('truncate', wordmarkClassName)}>Shortener</span>
     </Link>
   );
 }

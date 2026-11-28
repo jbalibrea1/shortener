@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { BarChart3Icon, CheckCircle2Icon, ExternalLinkIcon, Share2Icon } from 'lucide-react';
+import { BarChart3Icon, CheckIcon, ExternalLinkIcon, Share2Icon } from 'lucide-react';
 import { CopyButton } from '@/components/shared/copy-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -27,13 +27,18 @@ export function LinkResultCard({ link, showStatsLink = false }: LinkResultCardPr
 
   return (
     <Card
-      className="w-full text-left shadow-lg ring-2 ring-primary/25 motion-safe:duration-300 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2"
+      className="w-full text-left motion-safe:duration-300 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2"
       aria-live="polite"
     >
       <CardHeader>
         <CardTitle>
           <h2 className="flex items-center gap-2">
-            <CheckCircle2Icon className="size-5 text-primary" aria-hidden="true" />
+            <span
+              className="flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
+              aria-hidden="true"
+            >
+              <CheckIcon className="size-3.5" strokeWidth={3} />
+            </span>
             Tu enlace está listo
           </h2>
         </CardTitle>
@@ -47,7 +52,7 @@ export function LinkResultCard({ link, showStatsLink = false }: LinkResultCardPr
             href={link.shortUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-lg bg-primary/5 px-3 py-2.5 font-mono text-lg font-semibold break-all text-primary ring-1 ring-primary/15 underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 sm:text-xl"
+            className="rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-lg font-medium break-all text-foreground underline-offset-4 decoration-primary decoration-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 sm:text-xl"
             data-testid="short-url"
           >
             {link.shortUrl}
@@ -82,7 +87,7 @@ export function LinkResultCard({ link, showStatsLink = false }: LinkResultCardPr
           </div>
         </div>
         <div className="self-center sm:self-start">
-          <LazyLinkQrCode value={link.shortUrl} code={link.code} size={160} />
+          <LazyLinkQrCode value={link.shortUrl} code={link.code} size={144} />
         </div>
       </CardContent>
     </Card>

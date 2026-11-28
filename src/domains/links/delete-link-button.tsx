@@ -20,6 +20,9 @@ type DeleteLinkButtonProps = {
   isPending?: boolean;
   /** Extra sentence for the confirmation, e.g. the owner in the admin view. */
   detail?: string;
+  /** Controlled mode without a trigger, e.g. opened from a row actions menu. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 /** Icon button + confirmation dialog for deleting a short link. */
@@ -28,20 +31,24 @@ export function DeleteLinkButton({
   onConfirm,
   isPending,
   detail,
+  open,
+  onOpenChange,
 }: DeleteLinkButtonProps) {
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          disabled={isPending}
-          aria-label={`Borrar ${displayShortUrl(shortUrl)}`}
-          title="Borrar"
-        >
-          {isPending ? <Spinner /> : <Trash2Icon aria-hidden="true" />}
-        </Button>
-      </AlertDialogTrigger>
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      {open === undefined && (
+        <AlertDialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={isPending}
+            aria-label={`Borrar ${displayShortUrl(shortUrl)}`}
+            title="Borrar"
+          >
+            {isPending ? <Spinner /> : <Trash2Icon aria-hidden="true" />}
+          </Button>
+        </AlertDialogTrigger>
+      )}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>¿Borrar este enlace?</AlertDialogTitle>

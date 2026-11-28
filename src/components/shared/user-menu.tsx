@@ -23,91 +23,93 @@ function initials(user: SessionUser): string {
   return letters.toUpperCase();
 }
 
-type UserMenuProps = {
-  user: SessionUser;
-  /** `full` shows name and email next to the avatar (sidebar); `icon` only the avatar (header). */
-  variant?: 'icon' | 'full';
-  className?: string;
-};
+export function UserAvatar({ user, className }: { user: SessionUser; className?: string }) {
+  return (
+    <Avatar className={cn('size-8 rounded-lg after:rounded-lg', className)}>
+      <AvatarFallback className="rounded-lg bg-muted text-xs font-semibold text-foreground">
+        {initials(user)}
+      </AvatarFallback>
+    </Avatar>
+  );
+}
 
-export function UserMenu({ user, variant = 'icon', className }: UserMenuProps) {
+/** Avatar + name + email, as shown in the sidebar trigger and the menu label. */
+export function UserIdentity({ user }: { user: SessionUser }) {
+  return (
+    <>
+      <UserAvatar user={user} />
+      <span className="grid min-w-0 flex-1 text-left text-sm leading-tight">
+        <span className="truncate font-medium">{user.name || 'Sin nombre'}</span>
+        <span className="truncate text-xs font-normal text-muted-foreground">{user.email}</span>
+      </span>
+    </>
+  );
+}
+
+/** Menu body shared by the header avatar menu and the sidebar user menu. */
+export function UserMenuItems({ user }: { user: SessionUser }) {
   const signOut = useSignOut();
 
+  return (
+    <>
+      <DropdownMenuLabel className="flex items-center gap-2 font-normal">
+        <UserIdentity user={user} />
+      </DropdownMenuLabel>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuItem asChild>
+          <Link to="/dashboard">
+            <LayoutDashboardIcon aria-hidden="true" />
+            Panel
+          </Link>
+        </DropdownMenuItem>
+        {isAdmin(user) && (
+          <DropdownMenuItem asChild>
+            <Link to="/admin">
+              <ShieldIcon aria-hidden="true" />
+              Administración
+            </Link>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem asChild>
+          <Link to="/dashboard/settings">
+            <SettingsIcon aria-hidden="true" />
+            Ajustes
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        disabled={signOut.isPending}
+        onSelect={() =>
+          signOut.mutate(undefined, {
+            onError: () => toast.error('No se ha podido cerrar la sesión.'),
+          })
+        }
+      >
+        <LogOutIcon aria-hidden="true" />
+        Salir
+      </DropdownMenuItem>
+    </>
+  );
+}
+
+/** Avatar-only account menu for the public header. */
+export function UserMenu({ user, className }: { user: SessionUser; className?: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size={variant === 'icon' ? 'icon' : 'lg'}
-          className={cn(
-            variant === 'icon' && 'rounded-full',
-            // Two lines of text: let the button grow instead of clipping into its neighbours.
-            variant === 'full' && 'h-auto min-h-12 w-full justify-start gap-2.5 px-2 py-1.5',
-            className,
-          )}
+          size="icon"
+          className={cn('rounded-lg', className)}
           aria-label={`Menú de usuario: ${user.name || user.email}`}
         >
-          <Avatar className="size-8">
-            <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
-              {initials(user)}
-            </AvatarFallback>
-          </Avatar>
-          {variant === 'full' && (
-            <span className="flex min-w-0 flex-1 flex-col items-start text-left leading-tight">
-              <span className="w-full truncate text-sm font-medium">
-                {user.name || 'Sin nombre'}
-              </span>
-              <span className="w-full truncate text-xs font-normal text-muted-foreground">
-                {user.email}
-              </span>
-            </span>
-          )}
+          <UserAvatar user={user} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        side={variant === 'full' ? 'top' : 'bottom'}
-        align={variant === 'full' ? 'start' : 'end'}
-        className="min-w-56"
-      >
-        <DropdownMenuLabel className="flex flex-col">
-          <span className="truncate">{user.name || 'Sin nombre'}</span>
-          <span className="truncate text-xs font-normal text-muted-foreground">{user.email}</span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem asChild>
-            <Link to="/dashboard">
-              <LayoutDashboardIcon aria-hidden="true" />
-              Panel
-            </Link>
-          </DropdownMenuItem>
-          {isAdmin(user) && (
-            <DropdownMenuItem asChild>
-              <Link to="/admin">
-                <ShieldIcon aria-hidden="true" />
-                Administración
-              </Link>
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem asChild>
-            <Link to="/dashboard/settings">
-              <SettingsIcon aria-hidden="true" />
-              Ajustes
-            </Link>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          disabled={signOut.isPending}
-          onSelect={() =>
-            signOut.mutate(undefined, {
-              onError: () => toast.error('No se ha podido cerrar la sesión.'),
-            })
-          }
-        >
-          <LogOutIcon aria-hidden="true" />
-          Salir
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" className="min-w-60">
+        <UserMenuItems user={user} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

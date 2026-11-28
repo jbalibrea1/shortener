@@ -5,8 +5,7 @@ import { LoadMoreButton } from '@/components/shared/load-more-button';
 import { QueryError } from '@/components/shared/query-error';
 import { SearchInput } from '@/components/shared/search-input';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { DeleteLinkButton } from '@/domains/links/delete-link-button';
-import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
+import { LinkRowActions } from '@/domains/links/link-row-actions';
 import {
   type AdminLinkItem,
   adminLinksInfiniteQueryOptions,
@@ -63,7 +62,7 @@ export function AdminLinksPanel() {
       ) : linksQuery.isError ? (
         <QueryError error={linksQuery.error} onRetry={() => void linksQuery.refetch()} />
       ) : links.length === 0 ? (
-        <Empty className="border">
+        <Empty className="border bg-card">
           <EmptyHeader>
             <EmptyTitle>Sin resultados</EmptyTitle>
             <EmptyDescription>
@@ -78,15 +77,14 @@ export function AdminLinksPanel() {
             links={links}
             extraColumns={[ownerColumn]}
             actions={(link) => (
-              <>
-                <LinkQrDialog shortUrl={link.shortUrl} code={link.code} />
-                <DeleteLinkButton
-                  shortUrl={link.shortUrl}
-                  isPending={deleteLink.isPending && deleteLink.variables === link.code}
-                  detail={link.owner ? `Pertenece a ${link.owner.email}.` : 'Es un enlace anónimo.'}
-                  onConfirm={() => onDelete(link.code)}
-                />
-              </>
+              <LinkRowActions
+                link={link}
+                isDeleting={deleteLink.isPending && deleteLink.variables === link.code}
+                deleteDetail={
+                  link.owner ? `Pertenece a ${link.owner.email}.` : 'Es un enlace anónimo.'
+                }
+                onDelete={() => onDelete(link.code)}
+              />
             )}
           />
           <LoadMoreButton

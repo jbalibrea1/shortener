@@ -28,7 +28,7 @@ function HeaderAccount() {
       <Button variant="ghost" asChild>
         <Link to="/login">Entrar</Link>
       </Button>
-      <Button asChild>
+      <Button variant="outline" asChild>
         <Link to="/register">Crear cuenta</Link>
       </Button>
     </>

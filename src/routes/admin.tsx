@@ -1,8 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { AppShell } from '@/components/shared/app-shell';
 import { PageHeader } from '@/components/shared/page-header';
-import { SiteHeader } from '@/components/shared/site-header';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AdminUsersPanel } from '@/domains/auth/admin-users-panel';
+import { useSessionUser } from '@/domains/auth/auth.queries';
 import { requireAdmin } from '@/domains/auth/auth-guards';
 import { AdminLinksPanel } from '@/domains/links/admin-links-panel';
 
@@ -24,32 +25,36 @@ export const Route = createFileRoute('/admin')({
 });
 
 function AdminPage() {
+  const { session } = Route.useRouteContext();
+  const user = useSessionUser() ?? session.user;
   const tab = Route.useSearch({ select: (search) => search.tab ?? 'links' });
   const navigate = Route.useNavigate();
 
   return (
-    <>
-      <SiteHeader />
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-8">
-        <PageHeader title="Administración" description="Modera enlaces y gestiona usuarios." />
-        <Tabs
-          value={tab}
-          onValueChange={(next) => {
-            if (isAdminTab(next)) void navigate({ search: { tab: next }, replace: true });
-          }}
-        >
-          <TabsList>
-            <TabsTrigger value="links">Enlaces</TabsTrigger>
-            <TabsTrigger value="users">Usuarios</TabsTrigger>
-          </TabsList>
-          <TabsContent value="links" className="pt-4">
-            <AdminLinksPanel />
-          </TabsContent>
-          <TabsContent value="users" className="pt-4">
-            <AdminUsersPanel />
-          </TabsContent>
-        </Tabs>
-      </main>
-    </>
+    <AppShell user={user}>
+      <PageHeader title="Administración" description="Modera enlaces y gestiona usuarios." />
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          if (isAdminTab(next)) void navigate({ search: { tab: next }, replace: true });
+        }}
+        className="gap-4"
+      >
+        <TabsList>
+          <TabsTrigger value="links" className="px-3">
+            Enlaces
+          </TabsTrigger>
+          <TabsTrigger value="users" className="px-3">
+            Usuarios
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="links">
+          <AdminLinksPanel />
+        </TabsContent>
+        <TabsContent value="users">
+          <AdminUsersPanel />
+        </TabsContent>
+      </Tabs>
+    </AppShell>
   );
 }

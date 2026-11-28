@@ -95,14 +95,16 @@ export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: Cr
             autoFocus={autoFocus}
             aria-invalid={urlError ? true : undefined}
             aria-describedby={urlError ? 'create-link-url-error' : undefined}
-            className={cn(isHero && 'h-12 text-base sm:flex-1 md:text-base')}
+            className={cn(
+              isHero && 'h-11 bg-background text-base shadow-xs sm:flex-1 md:text-base',
+            )}
             {...register('url')}
           />
           <Button
             type="submit"
             size={isHero ? 'lg' : 'default'}
             disabled={createLink.isPending}
-            className={cn(isHero && 'h-12 px-6 text-base pointer-coarse:h-12')}
+            className={cn(isHero && 'h-11 px-5 pointer-coarse:h-11')}
           >
             {createLink.isPending && <Spinner data-icon="inline-start" />}
             Acortar

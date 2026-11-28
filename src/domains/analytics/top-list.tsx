@@ -14,15 +14,18 @@ export function TopList({ dimension, entries, totalClicks }: TopListProps) {
   const title = DIMENSION_TITLES[dimension];
 
   return (
-    <Card size="sm">
-      <CardHeader>
+    <Card className="gap-4">
+      <CardHeader className="grid-cols-[1fr_auto] items-center">
         <CardTitle>
           <h3>{title}</h3>
         </CardTitle>
+        <span className="text-xs text-muted-foreground" aria-hidden="true">
+          Clics
+        </span>
       </CardHeader>
       <CardContent>
         {entries.length === 0 ? (
-          <p className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
+          <p className="rounded-lg border border-dashed px-3 py-8 text-center text-sm text-muted-foreground">
             Sin datos en este periodo.
           </p>
         ) : (
@@ -33,11 +36,11 @@ export function TopList({ dimension, entries, totalClicks }: TopListProps) {
               return (
                 <li
                   key={entry.value}
-                  className="relative flex min-h-8 items-center justify-between gap-2 overflow-hidden rounded-md text-sm"
+                  className="relative flex min-h-9 items-center justify-between gap-2 overflow-hidden rounded-md text-sm"
                 >
                   {/* Share-of-clicks bar behind the row; width is data, not styling. */}
                   <span
-                    className="absolute inset-y-0 left-0 rounded-md bg-primary/12 dark:bg-primary/20"
+                    className="absolute inset-y-0 left-0 rounded-md bg-primary/15 dark:bg-primary/15"
                     style={{ width: `${Math.max(share, 2)}%` }}
                     aria-hidden="true"
                   />

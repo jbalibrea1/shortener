@@ -8,19 +8,21 @@ export function NotFound() {
   return (
     <>
       <SiteHeader />
-      <main className="relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-4 py-20 text-center sm:py-28">
-        <div className="absolute inset-0 -z-10 bg-brand-glow" aria-hidden="true" />
+      <main className="flex flex-1 flex-col items-center justify-center px-4 py-20 text-center sm:py-28">
         <div
-          className="mb-6 flex size-16 items-center justify-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/20"
+          className="mb-6 flex size-12 items-center justify-center rounded-xl border bg-card text-muted-foreground"
           aria-hidden="true"
         >
-          <Link2OffIcon className="size-8" />
+          <Link2OffIcon className="size-6" />
         </div>
-        <p className="font-mono text-sm font-medium tracking-widest text-primary">ERROR 404</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+        <p className="inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 font-mono text-xs font-medium text-muted-foreground">
+          <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+          Error 404
+        </p>
+        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
           Este enlace no lleva a ningún sitio
         </h1>
-        <p className="mt-4 max-w-md text-muted-foreground text-pretty">
+        <p className="mt-3 max-w-md text-muted-foreground text-pretty">
           La página o el enlace corto que buscas no existe, ha caducado o se ha borrado. Revisa que
           la dirección esté bien escrita.
         </p>
@@ -30,6 +32,9 @@ export function NotFound() {
               <ArrowLeftIcon aria-hidden="true" data-icon="inline-start" />
               Volver al inicio
             </Link>
+          </Button>
+          <Button size="lg" variant="outline" asChild>
+            <Link to="/dashboard">Ir al panel</Link>
           </Button>
         </div>
       </main>
