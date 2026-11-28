@@ -8,6 +8,8 @@ export const EnvSchema = t.Object({
     default: 'development',
   }),
   PORT: t.Number({ minimum: 1, maximum: 65535, multipleOf: 1, default: 3000 }),
+  /** Interface the HTTP server binds to. `127.0.0.1` keeps a dev server off the LAN. */
+  HOST: t.String({ minLength: 1, default: '0.0.0.0' }),
   DATABASE_URL: t.String({ minLength: 1 }),
   REDIS_URL: t.String({ minLength: 1 }),
   BETTER_AUTH_SECRET: t.String({ minLength: 32 }),

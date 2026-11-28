@@ -14,7 +14,7 @@ try {
   logger.warn('Redis unavailable at startup', { err });
 }
 
-app.listen(env.PORT);
+app.listen({ port: env.PORT, hostname: env.HOST });
 
 logger.info('Server listening', {
   url: `http://${app.server?.hostname ?? 'localhost'}:${app.server?.port ?? env.PORT}`,
