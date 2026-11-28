@@ -13,28 +13,43 @@ export function registerShutdown(name: string, cleanup: Cleanup): void {
 
   const handler = async (signal: NodeJS.Signals) => {
     if (shuttingDown) {
-      logger.warn('Forced exit on repeated signal', { name, signal });
+      safeLog(() => logger.warn('Forced exit on repeated signal', { name, signal }));
       process.exit(1);
     }
     shuttingDown = true;
-    logger.info('Shutting down', { name, signal });
 
+    // Arm the forced exit before anything that can throw: when the parent process (e.g.
+    // `bun run --parallel`) dies first, writing to its closed stdout throws, and a handler that
+    // threw before this point would leave the process running forever.
     const force = setTimeout(() => {
-      logger.error('Shutdown timed out, forcing exit', { name, timeoutMs: FORCE_EXIT_MS });
+      safeLog(() =>
+        logger.error('Shutdown timed out, forcing exit', { name, timeoutMs: FORCE_EXIT_MS }),
+      );
       process.exit(1);
     }, FORCE_EXIT_MS);
     force.unref();
 
+    safeLog(() => logger.info('Shutting down', { name, signal }));
+
     try {
       await cleanup();
-      logger.info('Shutdown complete', { name });
+      safeLog(() => logger.info('Shutdown complete', { name }));
       process.exit(0);
     } catch (err) {
-      logger.error('Shutdown failed', { name, err });
+      safeLog(() => logger.error('Shutdown failed', { name, err }));
       process.exit(1);
     }
   };
 
   process.on('SIGTERM', handler);
   process.on('SIGINT', handler);
+}
+
+/** Logging during shutdown must never abort it (stdout may already be closed). */
+function safeLog(write: () => void): void {
+  try {
+    write();
+  } catch {
+    // Nothing useful to do: the output stream is gone.
+  }
 }

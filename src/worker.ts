@@ -19,8 +19,22 @@ import {
   persistClicks,
   readClicks,
 } from '@/domains/analytics/ingest.api';
-import { runMetadataJob } from '@/domains/links/links.api';
-import { decodeMetadataJob, METADATA_QUEUE } from '@/domains/links/metadata-job';
+import { metadataJobDeps } from '@/domains/links/links.api';
+import {
+  drainLegacyQueue,
+  fromMetadataFields,
+  processMetadataJob,
+} from '@/domains/links/metadata-job';
+import {
+  ackMetadataJob,
+  claimStaleMetadataJobs,
+  deadLetterMetadataJob,
+  ensureMetadataGroup,
+  legacyQueueDeps,
+  promoteDueMetadataRetries,
+  readMetadataJobs,
+  scheduleMetadataRetry,
+} from '@/domains/links/metadata-queue.api';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { closeRedis, connectRedis, createRedisClient, redis } from '@/lib/redis';
@@ -32,7 +46,10 @@ const consumer = `${hostname()}-${process.pid}`;
 const ERROR_BACKOFF_MS = 1_000;
 const CLAIM_INTERVAL_MS = 60_000;
 const RETENTION_CHECK_MS = 60 * 60 * 1000;
-const METADATA_BLOCK_SECONDS = '1';
+/** Scrapes in flight per worker: they mostly wait on remote servers. */
+const METADATA_CONCURRENCY = 4;
+const METADATA_CLAIM_INTERVAL_MS = 15_000;
+const METADATA_PROMOTE_INTERVAL_MS = 1_000;
 /**
  * Touched by the click loop after every successful iteration (at most every HEARTBEAT_MS). The
  * container healthcheck fails when it gets stale: the worker has no HTTP port to probe, and a
@@ -159,18 +176,116 @@ async function runClickConsumer(client: RedisClient): Promise<void> {
 // Metadata
 // ---------------------------------------------------------------------------------------------
 
-async function runMetadataConsumer(client: RedisClient): Promise<void> {
+/**
+ * Runs one entry to completion and acks it according to the outcome, through `ops` (the reader
+ * client is busy with XREADGROUP BLOCK). Never rejects: on an infrastructure error the entry is
+ * left pending and gets claimed again once idle.
+ */
+async function handleMetadataEntry(ops: RedisClient, entry: StreamEntry): Promise<void> {
+  const job = fromMetadataFields(entry.fields);
+  try {
+    if (!job) {
+      log.warn('Dropped malformed metadata job', { id: entry.id });
+      await ackMetadataJob(ops, entry.id);
+      return;
+    }
+    const startedAt = Date.now();
+    const outcome = await processMetadataJob(job, metadataJobDeps);
+    const fields = { id: entry.id, linkId: job.linkId, attempt: job.attempt };
+    const ms = Date.now() - startedAt;
+
+    switch (outcome.kind) {
+      case 'updated':
+        await ackMetadataJob(ops, entry.id);
+        log.info('Link metadata stored', { ...fields, fields: outcome.fields, ms });
+        break;
+      case 'skipped':
+        await ackMetadataJob(ops, entry.id);
+        log.info('Link metadata skipped', {
+          ...fields,
+          reason: outcome.reason,
+          error: outcome.error,
+        });
+        break;
+      case 'retry':
+        await scheduleMetadataRetry(ops, entry.id, outcome.next, outcome.notBefore);
+        log.info('Link metadata fetch failed, retry scheduled', {
+          ...fields,
+          error: outcome.error,
+          retryInMs: outcome.notBefore - Date.now(),
+        });
+        break;
+      case 'dead':
+        await deadLetterMetadataJob(ops, entry.id, job, outcome.error);
+        log.warn('Metadata job moved to dead-letter stream', { ...fields, error: outcome.error });
+        break;
+    }
+  } catch (err) {
+    log.error('Metadata job failed, left pending for a later claim', { id: entry.id, err });
+  }
+}
+
+async function runMetadataConsumer(reader: RedisClient, ops: RedisClient): Promise<void> {
+  const inFlight = new Map<string, Promise<void>>();
+  let groupReady = false;
+  let legacyDrained = false;
+  let lastClaim = 0;
+  let lastPromote = 0;
+
+  const start = (entries: readonly StreamEntry[]) => {
+    for (const entry of entries) {
+      // A claim can return an entry we are still working on only if it hung past the idle time.
+      if (inFlight.has(entry.id)) continue;
+      const task = handleMetadataEntry(ops, entry).finally(() => inFlight.delete(entry.id));
+      inFlight.set(entry.id, task);
+    }
+  };
+
   while (!stopping) {
     try {
-      const reply: unknown = await client.send('BRPOP', [METADATA_QUEUE, METADATA_BLOCK_SECONDS]);
-      if (!Array.isArray(reply) || typeof reply[1] !== 'string') continue;
-      const job = decodeMetadataJob(reply[1]);
-      if (job) await runMetadataJob(job);
+      if (!groupReady) {
+        await ensureMetadataGroup(ops);
+        groupReady = true;
+      }
+
+      if (!legacyDrained) {
+        const drained = await drainLegacyQueue(legacyQueueDeps(ops));
+        if (drained.moved + drained.invalid > 0)
+          log.info('Legacy metadata queue drained', { ...drained });
+        legacyDrained = true;
+      }
+
+      if (Date.now() - lastPromote >= METADATA_PROMOTE_INTERVAL_MS) {
+        lastPromote = Date.now();
+        const promoted = await promoteDueMetadataRetries(ops, lastPromote);
+        if (promoted > 0) log.debug('Metadata retries due', { promoted });
+      }
+
+      const free = METADATA_CONCURRENCY - inFlight.size;
+      if (free <= 0) {
+        await Promise.race(inFlight.values());
+        continue;
+      }
+
+      if (Date.now() - lastClaim >= METADATA_CLAIM_INTERVAL_MS) {
+        lastClaim = Date.now();
+        const claimed = await claimStaleMetadataJobs(ops, consumer, free);
+        if (claimed.length > 0) log.info('Claimed stale metadata jobs', { count: claimed.length });
+        start(claimed);
+        continue;
+      }
+
+      start(await readMetadataJobs(reader, consumer, free));
     } catch (err) {
-      log.error('Metadata job failed', { err });
+      log.error('Metadata loop failed, retrying', { err });
+      // Re-ensure the group too, in case Redis lost it (restart without persistence).
+      groupReady = false;
       await sleep(ERROR_BACKOFF_MS);
     }
   }
+
+  // Let running jobs finish (each has a time budget); unfinished ones stay pending.
+  await Promise.all(inFlight.values());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -214,11 +329,12 @@ await connectRedis().catch((err: unknown) => log.warn('Redis unavailable at star
 
 // Dedicated clients keep the offline queue: the worker would rather wait than drop a batch.
 const clickClient = createRedisClient();
-const metadataClient = createRedisClient();
+const metadataReader = createRedisClient();
+const metadataOps = createRedisClient();
 
 const loops = Promise.all([
   runClickConsumer(clickClient),
-  runMetadataConsumer(metadataClient),
+  runMetadataConsumer(metadataReader, metadataOps),
   runRetentionScheduler(),
 ]).catch((err: unknown) => {
   log.error('Worker loop crashed', { err });
@@ -232,7 +348,8 @@ registerShutdown('worker', async () => {
   stopping = true;
   await loops;
   closeRedis(clickClient);
-  closeRedis(metadataClient);
+  closeRedis(metadataReader);
+  closeRedis(metadataOps);
   closeRedis(redis);
   await closeDb();
 });

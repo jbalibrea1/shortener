@@ -21,6 +21,7 @@ import { AnalyticsSummary, AnalyticsSummarySkeleton } from '@/domains/analytics/
 import { RangeSelect } from '@/domains/analytics/range-select';
 import { DeleteLinkButton } from '@/domains/links/delete-link-button';
 import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
+import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import { type LinkItem, linkQueryOptions, useDeleteLink } from '@/domains/links/links.queries';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
@@ -66,6 +67,7 @@ function LinkNotFound() {
 function LinkHeader({ link }: { link: LinkItem }) {
   const navigate = useNavigate();
   const deleteLink = useDeleteLink();
+  const awaitingTitle = useAwaitingMetadata(link);
 
   const onDelete = () =>
     deleteLink.mutate(link.code, {
@@ -92,7 +94,11 @@ function LinkHeader({ link }: { link: LinkItem }) {
       }
       description={
         <div className="flex min-w-0 flex-col gap-1.5">
-          {link.title && <span className="truncate font-medium text-foreground">{link.title}</span>}
+          {awaitingTitle ? (
+            <PendingTitle className="font-medium" />
+          ) : (
+            link.title && <span className="truncate font-medium text-foreground">{link.title}</span>
+          )}
           <a
             href={link.url}
             target="_blank"

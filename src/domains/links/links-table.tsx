@@ -10,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import type { LinkItem } from '@/domains/links/links.queries';
 import { displayHost, displayShortUrl, formatDate, formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -33,9 +34,14 @@ const shortLinkClass =
   'truncate rounded-sm font-mono font-medium text-foreground underline-offset-4 decoration-primary decoration-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50';
 
 function Destination({ link }: { link: LinkItem }) {
+  const awaitingTitle = useAwaitingMetadata(link);
   return (
     <div className="flex min-w-0 flex-col">
-      <span className="truncate text-sm">{link.title ?? displayHost(link.url)}</span>
+      {awaitingTitle ? (
+        <PendingTitle className="text-sm" />
+      ) : (
+        <span className="truncate text-sm">{link.title ?? displayHost(link.url)}</span>
+      )}
       <a
         href={link.url}
         target="_blank"

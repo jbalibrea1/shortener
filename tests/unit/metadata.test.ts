@@ -3,6 +3,7 @@ import {
   decodeHtmlEntities,
   fetchPageMetadata,
   type MetadataFetch,
+  MetadataHttpError,
   parseHtmlMetadata,
   pinRequest,
   UnsafeTargetError,
@@ -139,6 +140,18 @@ describe('fetchPageMetadata (SSRF guards)', () => {
       }),
     });
     expect(big).toBeNull();
+  });
+
+  test('non-2xx responses throw MetadataHttpError with the status and Retry-After', async () => {
+    const promise = fetchPageMetadata('https://example.com/', {
+      resolveHost: publicDns,
+      fetch: fakeFetch({
+        'https://example.com/': () =>
+          new Response('busy', { status: 429, headers: { 'retry-after': '30' } }),
+      }),
+    });
+    await expect(promise).rejects.toMatchObject({ status: 429, retryAfterSeconds: 30 });
+    await expect(promise).rejects.toBeInstanceOf(MetadataHttpError);
   });
 
   test('reads at most 1 MB of a streamed body', async () => {

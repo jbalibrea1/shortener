@@ -30,6 +30,25 @@ export class UnsafeTargetError extends Error {
   override readonly name = 'UnsafeTargetError';
 }
 
+/** The page answered with a non-2xx status (after redirects): the job decides whether to retry. */
+export class MetadataHttpError extends Error {
+  override readonly name = 'MetadataHttpError';
+  readonly status: number;
+  /** Seconds from a numeric `Retry-After` header (429/503), null when absent or not numeric. */
+  readonly retryAfterSeconds: number | null;
+
+  constructor(status: number, retryAfterSeconds: number | null = null) {
+    super(`HTTP ${status}`);
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+function parseRetryAfter(value: string | null): number | null {
+  if (!value || !/^\s*\d+\s*$/.test(value)) return null;
+  return Number(value);
+}
+
 const defaultResolveHost: ResolveHost = async (hostname) => {
   const records = await dnsLookup(hostname, { all: true, verbatim: true });
   return records.map((record) => record.address);
@@ -107,6 +126,8 @@ async function readCapped(body: ReadableStream<Uint8Array>, maxBytes: number): P
  * Fetches `rawUrl` and extracts preview metadata, defending against SSRF: every hop is resolved
  * and rejected if any address is private/loopback/link-local/metadata, redirects are followed
  * manually (max 3), the whole exchange has a 5 s budget and only text/html up to 1 MB is read.
+ * Returns null when the page has nothing to offer (non-HTML, oversized, too many redirects) and
+ * throws MetadataHttpError on a non-2xx status, so callers can tell a 503 from a 404.
  *
  * The connection is pinned to the checked address (pinRequest), so a DNS answer that changes
  * between the check and the connect (rebinding) cannot redirect it to an internal host.
@@ -144,10 +165,14 @@ export async function fetchPageMetadata(
       continue;
     }
 
-    if (!response.ok || !response.body) {
+    if (!response.ok) {
       await response.body?.cancel();
-      return null;
+      throw new MetadataHttpError(
+        response.status,
+        parseRetryAfter(response.headers.get('retry-after')),
+      );
     }
+    if (!response.body) return null;
 
     const contentType = response.headers.get('content-type') ?? '';
     const declaredLength = Number(response.headers.get('content-length') ?? 0);

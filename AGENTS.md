@@ -10,7 +10,7 @@
 - **Frontend**: Vite, React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS v4, shadcn/ui (Radix)
 - **Backend**: Elysia on Bun, with end-to-end types to the client via Eden Treaty
 - **Database**: PostgreSQL, Drizzle ORM (`drizzle-orm/bun-sql`, `casing: 'snake_case'`)
-- **Cache / queue**: Redis (Bun's built-in `RedisClient`): redirect cache, `clicks` stream, rate limit
+- **Cache / queue**: Redis (Bun's built-in `RedisClient`): redirect cache, `clicks` and `metadata` streams, rate limit
 - **Auth**: Better Auth (httpOnly cookie sessions, email + password, `admin` plugin)
 - **Validation**: TypeBox only (`t` from `elysia`, `Value` from `@sinclair/typebox/value`). Do not use Zod.
 - **Lint / format**: Biome
@@ -24,6 +24,7 @@ A single app on a single domain:
 - In production Elysia serves `dist/` (the Vite build) with an SPA fallback (`src/api/infra/spa.ts`), plus `/api/*`, `/health` and `/:code` (the redirect).
 - In dev, Vite (`:5173`) proxies `/api`, `/health` and paths shaped like a short code to Elysia (`:3000`). The list of reserved paths that can never be codes lives in `src/lib/reserved-paths.ts`.
 - `src/worker.ts` is a separate process (same image) that consumes the click stream, scrapes link metadata and runs click retention.
+- Link metadata: link creation XADDs `{ link_id, url, attempt }` to the `metadata` stream (fire-and-forget, never fails creation). The worker reads it with consumer group `workers` (up to 4 jobs in parallel, own Redis clients), acks only after the DB update commits, retries transient failures (timeouts, network, 408/429/5xx) through the `metadata:delayed` ZSET with backoff 15 s → 1 min → 4 min → 16 min, and moves jobs to `metadata:dead` after 5 attempts. Permanent outcomes (other 4xx, non-HTML, SSRF guard, deleted link) are acked without retry. Updates only set fields that were found (never null out a title). Pure logic and tests: `src/domains/links/metadata-job.ts`; Redis commands: `metadata-queue.api.ts`.
 
 ## Project Structure
 
@@ -81,9 +82,9 @@ Bun may not be on your `PATH`. If it isn't: `export PATH="$HOME/.bun/bin:$PATH"`
 # Infra (Postgres + Redis). If 5432 is taken: POSTGRES_PORT=5434 docker compose -f docker-compose.dev.yml up -d
 docker compose -f docker-compose.dev.yml up -d
 
-# Development (Elysia :3000 + Vite :5173 in parallel)
+# Development (Elysia :3000 + Vite :5173 + worker, all in parallel and in watch mode)
 bun run dev
-bun run worker                 # click stream consumer (separate process)
+bun run worker                 # worker alone, no watch (prod-like; don't run it next to `dev`)
 
 # Quality (run after every coding task)
 bun run lint && bun run format
@@ -101,6 +102,9 @@ bun run db:seed [--reset-clicks] [--force]            # Demo data in the LOCAL d
 
 # Admin bootstrap (USER ONLY: writes to the database in DATABASE_URL)
 bun run admin:promote <email>                         # Give an existing user the admin role
+
+# Metadata backfill (USER ONLY: reads DATABASE_URL, enqueues jobs in REDIS_URL)
+bun run metadata:backfill [--limit=N] [--dry-run]     # Re-scrape links with title IS NULL
 
 # Testing
 bun run test:unit

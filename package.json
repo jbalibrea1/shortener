@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun run --parallel dev:server dev:client",
+    "dev": "bun run --parallel dev:server dev:client dev:worker",
     "dev:server": "bun --watch src/server.ts",
     "dev:client": "vite",
+    "dev:worker": "bun --watch src/worker.ts",
     "build": "vite build",
     "start": "bun src/server.ts",
     "worker": "bun src/worker.ts",
@@ -18,6 +19,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "bun scripts/seed-dev.ts",
     "admin:promote": "bun scripts/promote-admin.ts",
+    "metadata:backfill": "bun scripts/backfill-metadata.ts",
     "test:unit": "bun test tests/unit",
     "test:integration": "SHORTENER_TEST_SUITE=integration bun test tests/integration"
   },

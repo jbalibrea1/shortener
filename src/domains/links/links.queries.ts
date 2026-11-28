@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { analyticsKeys } from '@/domains/analytics/analytics.queries';
+import { metadataPollInterval } from '@/domains/links/link-metadata.shared';
 import { ApiError, api } from '@/lib/api-client';
 
 export const linkKeys = {
@@ -62,17 +63,34 @@ export type LinkItem = Awaited<ReturnType<typeof fetchLink>>;
 export type LinkPage = Awaited<ReturnType<typeof fetchLinksPage>>;
 export type AdminLinkItem = Awaited<ReturnType<typeof fetchAdminLinksPage>>['items'][number];
 
+type LinkPages = { pages: { items: LinkItem[] }[] };
+
+// Metadata is scraped asynchronously after creation: poll while a recent link still lacks it.
+// Polling pauses while the tab is hidden (refetchIntervalInBackground stays false).
+function pollPagesForMetadata(data: LinkPages | undefined): number | false {
+  if (!data) return false;
+  return metadataPollInterval(
+    data.pages.flatMap((page) => page.items),
+    Date.now(),
+  );
+}
+
 export const linksInfiniteQueryOptions = infiniteQueryOptions({
   queryKey: linkKeys.list(),
   queryFn: ({ pageParam }) => fetchLinksPage(pageParam),
   initialPageParam: FIRST_PAGE,
   getNextPageParam: (lastPage) => lastPage.nextCursor,
+  refetchInterval: (query) => pollPagesForMetadata(query.state.data),
 });
 
 export function linkQueryOptions(code: string) {
   return queryOptions({
     queryKey: linkKeys.detail(code),
     queryFn: () => fetchLink(code),
+    refetchInterval: (query) => {
+      const link = query.state.data;
+      return link ? metadataPollInterval([link], Date.now()) : false;
+    },
   });
 }
 
@@ -82,6 +100,7 @@ export function adminLinksInfiniteQueryOptions(q: string) {
     queryFn: ({ pageParam }) => fetchAdminLinksPage(q, pageParam),
     initialPageParam: FIRST_PAGE,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
+    refetchInterval: (query) => pollPagesForMetadata(query.state.data),
   });
 }
 
@@ -93,6 +112,8 @@ export function useCreateLink() {
     onSuccess: () => {
       // Anonymous users have no list/overview cached, so this is a no-op for them.
       void queryClient.invalidateQueries({ queryKey: linkKeys.list() });
+      // An admin's new link also shows up in the admin list.
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'links'] });
       void queryClient.invalidateQueries({ queryKey: analyticsKeys.overviewAll() });
     },
   });

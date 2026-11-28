@@ -15,7 +15,7 @@ wait on Postgres, geo-IP or analytics.
 - **Runtime**: [Bun](https://bun.sh) (also package manager and test runner)
 - **Backend**: Elysia, end-to-end typed to the client with Eden Treaty
 - **Frontend**: Vite, React 19, TanStack Router + Query, Tailwind CSS v4, shadcn/ui
-- **Data**: PostgreSQL + Drizzle ORM, Redis (cache, click stream, rate limits)
+- **Data**: PostgreSQL + Drizzle ORM, Redis (cache, click and metadata streams, rate limits)
 - **Auth**: Better Auth (httpOnly cookie sessions, email + password, admin plugin)
 
 One app on one domain: in production Elysia serves the built SPA (`dist/`), `/api/*`, `/health`
@@ -33,11 +33,25 @@ docker compose -f docker-compose.dev.yml up -d   # Postgres + Redis on 127.0.0.1
 # If 5432 is taken: POSTGRES_PORT=5434 docker compose -f docker-compose.dev.yml up -d
 #                   (and update DATABASE_URL in .env)
 bun run db:migrate                         # create the schema (see "Migrations")
-bun run dev                                # Elysia :3000 + Vite :5173
-bun run worker                             # click / metadata worker, in another terminal
+bun run dev                                # Elysia :3000 + Vite :5173 + worker (watch mode)
 ```
 
 Open http://localhost:5173. Vite proxies `/api`, `/health` and short-code paths to Elysia.
+`bun run dev` also starts the worker (clicks, link previews, retention); `bun run worker` runs it
+alone without watch mode, as in production (don't run both at once).
+
+### Link previews
+
+Creating a link enqueues a job in the `metadata` Redis stream; the worker fetches the page and
+fills `title`, `description` and `image`, usually within 1-2 s. Transient failures (timeouts,
+network errors, 408/429/5xx) are retried after ~15 s, 1 min, 4 min and 16 min; after 5 attempts
+the job lands in the `metadata:dead` stream (`XRANGE metadata:dead - +` shows the error). Other
+4xx, non-HTML pages and private targets are not retried.
+
+```bash
+bun run metadata:backfill --dry-run        # how many links have no title
+bun run metadata:backfill --limit=200      # enqueue them (reads the DB, writes to Redis)
+```
 
 ### Demo data (optional)
 

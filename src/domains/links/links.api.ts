@@ -12,18 +12,21 @@ import type {
   ListLinksQuery,
 } from '@/domains/links/links.schema';
 import { DEFAULT_PAGE_SIZE } from '@/domains/links/links.schema';
-import { fetchPageMetadata, type PageMetadata } from '@/domains/links/metadata';
-import { encodeMetadataJob, METADATA_QUEUE, type MetadataJob } from '@/domains/links/metadata-job';
+import { fetchPageMetadata } from '@/domains/links/metadata';
+import type { MetadataJobDeps, MetadataPatch } from '@/domains/links/metadata-job';
+import { enqueueMetadataJob } from '@/domains/links/metadata-queue.api';
 import type { UrlRejection } from '@/domains/links/url-rules.shared';
 import { checkDestinationUrl } from '@/domains/links/url-safety';
 import { clearLinkCache, invalidateLinkCache } from '@/domains/redirect/redirect.api';
 import { env } from '@/lib/env';
-import { logger } from '@/lib/logger';
-import { redis } from '@/lib/redis';
-
-const log = logger.child({ domain: 'links' });
+import { withTimeout } from '@/lib/timeout';
 
 const MAX_CODE_ATTEMPTS = 5;
+/**
+ * Hard cap per scrape on top of fetchPageMetadata's own 5 s (which does not cover DNS). Keeps a
+ * worker slot from hanging and stays under the worker's shutdown budget.
+ */
+const METADATA_JOB_TIMEOUT_MS = 8_000;
 const PUBLIC_BASE_URL = env.PUBLIC_BASE_URL.replace(/\/+$/, '');
 // Short links to the app itself would loop or lend our domain to phishing.
 const OWN_HOSTS = [
@@ -44,15 +47,6 @@ export function toLinkItem(row: Link): LinkItem {
   };
 }
 
-async function enqueueMetadataJob(linkId: string, url: string): Promise<void> {
-  try {
-    await redis.lpush(METADATA_QUEUE, encodeMetadataJob({ linkId, url }));
-  } catch (err) {
-    // Metadata is cosmetic: never fail link creation over it.
-    log.warn('Failed to enqueue metadata job', { err, linkId });
-  }
-}
-
 export type CreateLinkResult = { ok: true; link: LinkItem } | { ok: false; reason: UrlRejection };
 
 /** Creates a link for `userId` (null = anonymous). Code collisions are retried, nothing else. */
@@ -71,7 +65,9 @@ export async function createLink(input: {
       .returning();
 
     if (row) {
-      await Promise.all([clearLinkCache(row.code), enqueueMetadataJob(row.id, row.url)]);
+      // Not awaited and never throws: metadata must not slow down or fail link creation.
+      enqueueMetadataJob(row.id, row.url);
+      await clearLinkCache(row.code);
       return { ok: true, link: toLinkItem(row) };
     }
   }
@@ -160,13 +156,6 @@ export async function listUserLinkCodes(userId: string): Promise<string[]> {
   return rows.map((row) => row.code);
 }
 
-export async function updateLinkMetadata(linkId: string, metadata: PageMetadata): Promise<void> {
-  await db
-    .update(links)
-    .set({ title: metadata.title, description: metadata.description, image: metadata.image })
-    .where(eq(links.id, linkId));
-}
-
 // ---------------------------------------------------------------------------------------------
 // Admin
 // ---------------------------------------------------------------------------------------------
@@ -217,13 +206,26 @@ export async function deleteAnyLink(code: string): Promise<boolean> {
 // Metadata (worker)
 // ---------------------------------------------------------------------------------------------
 
-/** Scrapes preview metadata for a link and stores it. Failures only leave the fields empty. */
-export async function runMetadataJob(job: MetadataJob): Promise<void> {
-  try {
-    const metadata = await fetchPageMetadata(job.url);
-    if (metadata) await updateLinkMetadata(job.linkId, metadata);
-  } catch (err) {
-    const reason = err instanceof Error ? err.name : 'unknown';
-    log.info('Metadata fetch skipped', { linkId: job.linkId, reason });
-  }
+async function linkExists(linkId: string): Promise<boolean> {
+  const [row] = await db.select({ id: links.id }).from(links).where(eq(links.id, linkId)).limit(1);
+  return row !== undefined;
 }
+
+/** Sets only the fields in `patch` (never nulls one out); false when the link is gone. */
+async function saveLinkMetadata(linkId: string, patch: MetadataPatch): Promise<boolean> {
+  const updated = await db
+    .update(links)
+    .set(patch)
+    .where(eq(links.id, linkId))
+    .returning({ id: links.id });
+  return updated.length > 0;
+}
+
+export const metadataJobDeps: MetadataJobDeps = {
+  linkExists,
+  fetchMetadata: (url) =>
+    withTimeout(fetchPageMetadata(url), METADATA_JOB_TIMEOUT_MS, 'metadata fetch'),
+  saveMetadata: saveLinkMetadata,
+  now: () => Date.now(),
+  random: () => Math.random(),
+};
