@@ -11,10 +11,15 @@ FROM base AS deps
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
-# Runtime dependencies only.
+# Runtime dependencies only (what src/server.ts, src/worker.ts and scripts/ import). Frontend
+# packages are devDependencies: Vite bundles them into dist/ in the build stage.
+# --omit=peer: Bun otherwise also installs *optional* peers that the lockfile resolves for dev
+# (typescript, drizzle-kit, react... via elysia/better-auth). Required peers of the runtime
+# packages are already their regular dependencies; elysia's `file-type` peer is only loaded lazily
+# for t.File() validation, which the app does not use.
 FROM base AS prod-deps
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile --production
+RUN bun install --frozen-lockfile --production --omit=peer
 
 FROM deps AS build
 COPY . .

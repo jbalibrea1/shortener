@@ -145,6 +145,10 @@ You may generate migration files (`bun run db:generate`), but **never apply them
 
 Never modify files unrelated to the current task. Leave pre-existing lint or type errors in other files untouched.
 
+### Dependencies: Runtime vs Build
+
+`dependencies` holds only what the server, the worker and `scripts/` import at runtime (the production image installs `--production`). Anything used only by the Vite build (React, TanStack Router/Query, Radix, icons, charts, fonts, Eden...) goes to `devDependencies`: `bun add -d <pkg>` (and move it there if `bunx shadcn add` put it in `dependencies`). CI fails if the runner image grows past its size budget (`.github/workflows/ci.yml`).
+
 ### shadcn Components
 
 `bunx shadcn add <component>` installs the `cn` package and imports it from `"cn"`. After every `add`, point the imports at `@/lib/utils` and run `bun remove cn`. Likewise, do not add `next-themes`: the theme is handled by `@/hooks/use-theme`.

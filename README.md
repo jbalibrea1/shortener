@@ -1,5 +1,7 @@
 # Shortener
 
+[![CI](https://github.com/jbalibrea1/shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/jbalibrea1/shortener/actions/workflows/ci.yml)
+
 URL shortener with click analytics. Anyone can shorten a URL; registered users manage their links
 from a dashboard (list, QR code, delete) and see per-link stats: clicks per day, countries,
 browsers and referrers. Admins can moderate links and users.
@@ -129,6 +131,21 @@ carries `X-Forwarded-For` from an untrusted peer: if that peer is your proxy, ad
 
 The `egress` subnet only takes effect when the network is created: on an existing deployment,
 `docker compose down` (without `-v`) and `up -d` once to recreate it.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request (a newer push cancels the running
+checks for the same ref). It needs no secrets and only reads the repository:
+
+- **check**: `bun install --frozen-lockfile`, `bunx biome ci .`, `bun run typecheck`,
+  `bun run test:unit`, `bun run build`.
+- **integration**: throwaway Postgres 17 + Redis 7 service containers, `bun run db:migrate`
+  against them, then `bun run test:integration`.
+- **docker**: builds the `runner` and `migrate` targets (not pushed, GitHub Actions layer cache)
+  and fails if the runner image exceeds its size budget (`RUNNER_IMAGE_BUDGET_MB`).
+
+Runtime packages live in `dependencies` and the production image installs only those; frontend
+packages are `devDependencies` because Vite bundles them into `dist/`.
 
 ## Migrations
 
