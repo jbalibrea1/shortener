@@ -48,7 +48,7 @@ export function CreateLinkDialog({ triggerLabel = 'Nuevo enlace' }: CreateLinkDi
           <>
             <div className="flex items-center gap-2 rounded-md border p-3" aria-live="polite">
               <span
-                className="min-w-0 flex-1 truncate font-mono text-sm"
+                className="min-w-0 flex-1 font-mono text-sm break-all"
                 data-testid="created-short-url"
               >
                 {created.shortUrl}
