@@ -2,7 +2,8 @@ import { fileURLToPath, URL } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type ProxyOptions } from 'vite';
+import type { ProxyOptions } from 'vite';
+import { defineConfig } from 'vite-plus';
 import { SHORT_CODE_URL_REGEX_SOURCE } from './src/lib/reserved-paths.ts';
 
 // Override to point the dev proxy at an Elysia instance on another port.
@@ -11,6 +12,22 @@ const SERVER_URL = process.env.API_PROXY_TARGET ?? 'http://localhost:3000';
 const toServer: ProxyOptions = { target: SERVER_URL, changeOrigin: false };
 
 export default defineConfig({
+  fmt: {
+    singleQuote: true,
+    printWidth: 100,
+    ignorePatterns: [
+      'src/components/ui/**',
+      'src/db/drizzle/**',
+      'src/routeTree.gen.ts',
+      'bun.lock',
+    ],
+    overrides: [{ files: ['*.css', '*.yml', '*.yaml'], options: { singleQuote: false } }],
+  },
+  lint: {
+    plugins: ['react', 'typescript', 'oxc'],
+    options: { typeAware: true, typeCheck: true },
+    rules: { 'react/rules-of-hooks': 'error' },
+  },
   plugins: [
     // Must run before the React plugin so route files are code-split first.
     tanstackRouter({

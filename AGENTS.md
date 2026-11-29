@@ -13,7 +13,7 @@
 - **Cache / queue**: Redis (Bun's built-in `RedisClient`): redirect cache, `clicks` and `metadata` streams, rate limit
 - **Auth**: Better Auth (httpOnly cookie sessions, email + password, `admin` plugin)
 - **Validation**: TypeBox only (`t` from `elysia`, `Value` from `@sinclair/typebox/value`). Do not use Zod.
-- **Lint / format**: Biome
+- **Lint / format**: Vite+ (`vp fmt` = Oxfmt, `vp lint` = Oxlint); config in the `fmt`/`lint` blocks of `vite.config.ts`
 
 ## Architecture
 
@@ -137,7 +137,7 @@ Before running any of the following, explain what will be lost or changed, ask f
 - `git reset --hard` (discards commits and changes)
 - `git clean -fd` (deletes untracked files)
 - `git stash` (can hide WIP and cause lost changes)
-- Global autofixers across the entire codebase (e.g. `bunx biome check --write .`)
+- Global autofixers across the entire codebase (e.g. `bun run format` on the whole repo)
 
 ### NEVER Run Migrations or Write to a Database Autonomously
 

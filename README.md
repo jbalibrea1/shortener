@@ -151,7 +151,7 @@ The `egress` subnet only takes effect when the network is created: on an existin
 `.github/workflows/ci.yml` runs on every push and pull request (a newer push cancels the running
 checks for the same ref). It needs no secrets and only reads the repository:
 
-- **check**: `bun install --frozen-lockfile`, `bunx biome ci .`, `bun run typecheck`,
+- **check**: `bun install --frozen-lockfile`, `bun run check`, `bun run typecheck`,
   `bun run test:unit`, `bun run build`.
 - **integration**: throwaway Postgres 17 + Redis 7 service containers, `bun run db:migrate`
   against them, then `bun run test:integration`.

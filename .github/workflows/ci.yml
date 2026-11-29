@@ -40,7 +40,7 @@ jobs:
           restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
 
       - run: bun install --frozen-lockfile
-      - run: bunx biome ci .
+      - run: bun run check
       - run: bun run typecheck
       - run: bun run test:unit
       - run: bun run build
