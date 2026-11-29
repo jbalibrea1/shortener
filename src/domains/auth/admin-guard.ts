@@ -12,11 +12,8 @@ function includesAdmin(role: unknown): boolean {
   );
 }
 
-/**
- * For Better Auth admin endpoints that can strip a user of admin powers, returns the id of the
- * affected user; null when the request cannot demote anyone. Deletions are guarded separately
- * (databaseHooks.user.delete) because they can also come from the user's own /delete-user.
- */
+// Id of the user an admin endpoint could demote, or null. Deletions are guarded in
+// databaseHooks.user.delete instead, since they can also come from the user's own /delete-user.
 export function adminDemotionTarget(path: string, body: unknown): string | null {
   if (!isRecord(body) || typeof body.userId !== 'string') return null;
 

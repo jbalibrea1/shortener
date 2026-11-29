@@ -20,10 +20,8 @@ import { withTimeout } from '@/lib/timeout';
 const log = logger.child({ domain: 'links' });
 
 const BLOCK_MS = 1_000;
-/**
- * Pending entries idle this long are taken over (from a crashed worker, or our own after a
- * database error). Well above a job's time budget, so live jobs are never stolen.
- */
+// Takes over entries of crashed workers or our own after a DB error; well above a job's time
+// budget, so live jobs are never stolen.
 const CLAIM_MIN_IDLE_MS = 30_000;
 const PROMOTE_BATCH = 100;
 /** Same budget and cap as the click publish: enqueueing must never slow link creation down. */
@@ -42,14 +40,7 @@ function xaddArgs(job: MetadataJob): string[] {
   ];
 }
 
-// ---------------------------------------------------------------------------------------------
-// Producer (request path)
-// ---------------------------------------------------------------------------------------------
-
-/**
- * Fire-and-forget XADD of a first attempt. Never throws and is never awaited by link creation:
- * metadata is cosmetic, and a link without it can be backfilled (`bun run metadata:backfill`).
- */
+// Never throws and is never awaited: metadata is cosmetic and can be backfilled later.
 export function enqueueMetadataJob(linkId: string, url: string): void {
   if (pendingEnqueues >= MAX_PENDING_ENQUEUES) {
     log.warn('Metadata job dropped: too many pending enqueues', { linkId });
@@ -72,9 +63,7 @@ export async function addMetadataJob(client: RedisClient, job: MetadataJob): Pro
   await client.send('XADD', xaddArgs(job));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Consumer (worker). Reads use their own client: XREADGROUP BLOCK holds the connection.
-// ---------------------------------------------------------------------------------------------
+// Consumer reads use their own client: XREADGROUP BLOCK holds the connection.
 
 export async function ensureMetadataGroup(client: RedisClient): Promise<void> {
   try {

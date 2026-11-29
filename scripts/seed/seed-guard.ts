@@ -1,13 +1,8 @@
-/**
- * Pure safety checks for the dev seed: which database it may write to, and its CLI flags.
- * Kept free of DB/env imports so it can be unit-tested and run before anything connects.
- */
+// Pure safety checks for the dev seed (target DB, CLI flags). No DB/env imports, so they run
+// before anything connects.
 
-/**
- * Hosts accepted without `--force`: loopback, plus the Postgres service names used by Docker
- * Compose files (a seed run inside a dev container). Production runs with NODE_ENV=production,
- * which is refused on its own.
- */
+// Hosts accepted without `--force`: loopback and the Compose Postgres service names.
+// Production is refused separately via NODE_ENV=production.
 const LOCAL_DB_HOSTS: ReadonlySet<string> = new Set([
   'localhost',
   '127.0.0.1',

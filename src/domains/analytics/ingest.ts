@@ -113,10 +113,7 @@ function dimValue(click: AggregatableClick, dim: LinkDimension): string {
   return (raw[dim] ?? UNKNOWN_DIM_VALUE).slice(0, MAX_DIM_VALUE);
 }
 
-/**
- * Collapses a batch into one row per link (counter increment), per link+day and per
- * link+day+dimension+value, so each upsert touches every key exactly once.
- */
+// One row per key so each upsert touches every key exactly once.
 export function aggregateClicks(batch: readonly AggregatableClick[]): ClickAggregate {
   const totals = new Map<string, LinkTotalRow>();
   const daily = new Map<string, DailyStatRow>();
@@ -154,10 +151,8 @@ export interface StreamEntry {
   fields: unknown[];
 }
 
-/**
- * Normalizes XREADGROUP / XAUTOCLAIM entry lists. Bun speaks RESP3, so XREADGROUP returns
- * `{ stream: [[id, fields], ...] }`; RESP2-style `[[stream, entries]]` is accepted too.
- */
+// Bun speaks RESP3, so XREADGROUP returns `{ stream: [[id, fields], ...] }`; RESP2-style
+// `[[stream, entries]]` is accepted too.
 export function parseStreamEntries(reply: unknown, stream: string): StreamEntry[] {
   if (reply === null || reply === undefined) return [];
 
@@ -200,16 +195,11 @@ export function decodeEntries(entries: readonly StreamEntry[]): DecodedEntries {
   return { clicks, invalid };
 }
 
-// ---------------------------------------------------------------------------------------------
-// Retry policy
-// ---------------------------------------------------------------------------------------------
-
 /** Failures after which an entry is moved to the dead-letter stream and acked. */
 export const MAX_CLICK_DELIVERIES = 5;
 
-// SQLSTATE classes caused by the data itself (22 data exception, 23 integrity violation):
-// retrying the same entry can never succeed. Anything else (connection loss, deadlock, Redis
-// down...) is treated as transient and retried forever, so an outage never dead-letters clicks.
+// SQLSTATE 22/23 come from the data itself, so retrying can never succeed. Anything else is
+// retried forever, so an outage never dead-letters clicks.
 const POISON_SQLSTATE_CLASSES = new Set(['22', '23']);
 const MAX_CAUSE_DEPTH = 5;
 
@@ -231,10 +221,7 @@ export function isPoisonError(err: unknown): boolean {
   return false;
 }
 
-/**
- * Per-entry failure counter of one consumer. In memory on purpose: a restart grants a fresh set
- * of attempts, which only delays dead-lettering.
- */
+// In memory on purpose: a restart grants a fresh set of attempts, which only delays dead-lettering.
 export class DeliveryTracker {
   readonly #failures = new Map<string, number>();
   readonly #maxFailures: number;

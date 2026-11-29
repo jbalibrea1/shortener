@@ -1,10 +1,5 @@
-/**
- * Synthetic click generator for the dev seed. Produces the same `StreamClick`s the redirect would
- * publish (real User-Agent strings and referrer URLs) and runs them through the worker's own
- * `enrichClick`, so browser/os/device names come from the real bowser parsing and referrers from
- * the real host normalization. Pure and deterministic: the same code and window always yield the
- * same clicks, with stream ids `seed:<code>:<n>` (idempotent with the unique constraint).
- */
+// Synthetic redirect clicks run through the worker's real `enrichClick`. Deterministic per code and
+// window, with stream ids `seed:<code>:<n>` so the unique constraint makes re-runs idempotent.
 import { utcDay } from '@/domains/analytics/analytics';
 import type { GeoInfo } from '@/domains/analytics/geo';
 import { type EnrichedClick, enrichClick, type StreamClick } from '@/domains/analytics/ingest';
@@ -20,9 +15,7 @@ export function seedStreamId(code: string, index: number): string {
   return `${SEED_STREAM_PREFIX}${code}:${index}`;
 }
 
-// ---------------------------------------------------------------------------------------------
 // Dimension tables
-// ---------------------------------------------------------------------------------------------
 
 export interface UserAgentProfile {
   ua: string;
@@ -198,9 +191,7 @@ const HOUR_WEIGHTS: readonly number[] = [
   2, 1.5, 1, 1, 1, 1.5, 2, 3, 5, 7, 8, 8, 8, 9, 10, 10, 10, 9, 9, 8, 7, 6, 4, 3,
 ];
 
-// ---------------------------------------------------------------------------------------------
 // Visitors
-// ---------------------------------------------------------------------------------------------
 
 export interface Visitor {
   /** IPv6 documentation prefix (2001:db8::/32): never a real address. Never stored either. */
@@ -223,9 +214,7 @@ export function createVisitors(count: number, seed = 0x5eed): Visitor[] {
   });
 }
 
-// ---------------------------------------------------------------------------------------------
 // Time distribution
-// ---------------------------------------------------------------------------------------------
 
 export interface DayPlan {
   /** Epoch ms of 00:00 UTC. */
@@ -247,10 +236,7 @@ function startOfUtcDay(ms: number): number {
   return Date.parse(`${utcDay(new Date(ms))}T00:00:00Z`);
 }
 
-/**
- * One entry per UTC day touched by [from, to]: weekday pattern, a launch bump that fades over
- * the first weeks and, for links with enough traffic, a couple of spikes with a short tail.
- */
+/** One entry per UTC day in [from, to]: weekday pattern, fading launch bump and optional spikes. */
 export function planDays(rng: Rng, from: number, to: number, spikes: number): DayPlan[] {
   const days: DayPlan[] = [];
   for (let start = startOfUtcDay(from); start <= to; start += DAY_MS) {
@@ -276,9 +262,7 @@ export function planDays(rng: Rng, from: number, to: number, spikes: number): Da
   return days;
 }
 
-// ---------------------------------------------------------------------------------------------
 // Clicks
-// ---------------------------------------------------------------------------------------------
 
 export interface PlanClicksInput {
   code: string;
@@ -335,10 +319,7 @@ export function planStreamClicks(input: PlanClicksInput): StreamClick[] {
   return events.map((event, index) => ({ streamId: seedStreamId(code, index + 1), event }));
 }
 
-/**
- * Enriches planned clicks with the worker's `enrichClick`: real UA parsing, real referrer
- * normalization and visitor hashes; only geo comes from the synthetic visitor table.
- */
+/** Real `enrichClick` for UA, referrer and hashes; only geo comes from the visitor table. */
 export function enrichSeedClicks(
   planned: readonly StreamClick[],
   visitors: readonly Visitor[],

@@ -4,7 +4,6 @@ import type { Env } from '@/lib/env.schema';
 /** Vite dev server: it proxies /api to Elysia without rewriting Origin. */
 const DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 
-/** Pure: the origin list for a given environment (tested with production values). */
 export function buildAppOrigins(
   config: Pick<Env, 'NODE_ENV' | 'PUBLIC_BASE_URL' | 'BETTER_AUTH_URL'>,
 ): readonly string[] {
@@ -17,9 +16,5 @@ export function buildAppOrigins(
   ];
 }
 
-/**
- * Origins allowed to send state-changing requests with the user's cookies: the public site (and
- * the auth URL, normally the same) plus the Vite dev server outside production. Shared by Better
- * Auth's `trustedOrigins` and the origin guard of the app's own routes.
- */
+/** Origins allowed to send cookie-bearing mutations; shared by Better Auth and the origin guard. */
 export const APP_ORIGINS: readonly string[] = buildAppOrigins(env);

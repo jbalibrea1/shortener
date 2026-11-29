@@ -22,10 +22,8 @@ import { env } from '@/lib/env';
 import { withTimeout } from '@/lib/timeout';
 
 const MAX_CODE_ATTEMPTS = 5;
-/**
- * Hard cap per scrape on top of fetchPageMetadata's own 5 s (which does not cover DNS). Keeps a
- * worker slot from hanging and stays under the worker's shutdown budget.
- */
+// On top of fetchPageMetadata's own 5 s (which does not cover DNS); stays under the worker's
+// shutdown budget.
 const METADATA_JOB_TIMEOUT_MS = 8_000;
 const PUBLIC_BASE_URL = env.PUBLIC_BASE_URL.replace(/\/+$/, '');
 // Short links to the app itself would loop or lend our domain to phishing.
@@ -156,10 +154,6 @@ export async function listUserLinkCodes(userId: string): Promise<string[]> {
   return rows.map((row) => row.code);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Admin
-// ---------------------------------------------------------------------------------------------
-
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
@@ -201,10 +195,6 @@ export async function deleteAnyLink(code: string): Promise<boolean> {
   await invalidateLinkCache(deleted.map((row) => row.code));
   return deleted.length > 0;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Metadata (worker)
-// ---------------------------------------------------------------------------------------------
 
 async function linkExists(linkId: string): Promise<boolean> {
   const [row] = await db.select({ id: links.id }).from(links).where(eq(links.id, linkId)).limit(1);

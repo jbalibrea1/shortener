@@ -1,7 +1,5 @@
-/**
- * Writes the dev seed. Only imported by scripts/seed-dev.ts once the safety checks have passed,
- * so nothing (db, redis, auth) is even constructed for a refused target.
- */
+// Writes the dev seed. Imported only after the safety checks pass, so a refused target never
+// constructs db, redis or auth.
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { clicks, linkDailyDims, linkDailyStats, links, user } from '@/db/schema';
@@ -44,9 +42,7 @@ interface SeededLinkRow {
   totalClicks: number;
 }
 
-// ---------------------------------------------------------------------------------------------
 // Users
-// ---------------------------------------------------------------------------------------------
 
 async function findUserId(email: string): Promise<string | null> {
   const [row] = await db
@@ -90,9 +86,7 @@ async function ensureUsers(
   return { ids, created };
 }
 
-// ---------------------------------------------------------------------------------------------
 // Links
-// ---------------------------------------------------------------------------------------------
 
 function ownerId(fixture: SeedLink, userIds: Map<SeedOwner, string>): string | null {
   if (fixture.owner === null) return null;
@@ -111,10 +105,8 @@ function normalizedUrl(fixture: SeedLink): string {
   return check.url;
 }
 
-/**
- * Inserts the fixed links (existing codes are left alone) and returns those the seed owns: same
- * code, owner and URL. A code taken by someone else's link is reported and never touched.
- */
+// Returns the links the seed owns (same code, owner and URL); a code taken by someone else's link
+// is reported and never touched.
 async function ensureLinks(
   userIds: Map<SeedOwner, string>,
   now: number,
@@ -166,9 +158,7 @@ async function ensureLinks(
   return { rows, created: inserted.length };
 }
 
-// ---------------------------------------------------------------------------------------------
 // Clicks
-// ---------------------------------------------------------------------------------------------
 
 /** Wipes clicks and rollups of the seed's own links (and only those) in one transaction. */
 async function resetClicks(rows: readonly SeededLinkRow[]): Promise<void> {
@@ -184,10 +174,7 @@ async function resetClicks(rows: readonly SeededLinkRow[]): Promise<void> {
   console.log(`  reset clicks of ${ids.length} seeded links`);
 }
 
-/**
- * Generates clicks for seeded links that have none yet and stores them through the worker's
- * `persistClicks`, so raw clicks, daily rollups and link counters stay consistent.
- */
+/** Goes through the worker's `persistClicks` so clicks, rollups and counters stay consistent. */
 async function seedClicks(
   rows: readonly SeededLinkRow[],
   now: number,
@@ -233,9 +220,7 @@ async function seedClicks(
   return { links: seededLinks, inserted };
 }
 
-// ---------------------------------------------------------------------------------------------
 // Entry point
-// ---------------------------------------------------------------------------------------------
 
 async function tryConnectRedis(): Promise<boolean> {
   try {

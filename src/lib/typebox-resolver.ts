@@ -3,11 +3,7 @@ import type { Static, TObject } from '@sinclair/typebox';
 import { Errors } from '@sinclair/typebox/errors';
 import type { FieldError, Resolver } from 'react-hook-form';
 
-/**
- * react-hook-form resolver for TypeBox 0.34 (`@sinclair/typebox`, the version Elysia ships).
- * `@hookform/resolvers/typebox` v7 targets TypeBox 1.x (`typebox` package), which this project
- * does not install. Schemas may set `errorMessage` to override TypeBox's English message.
- */
+// @hookform/resolvers/typebox targets TypeBox 1.x; Elysia ships 0.34 (`@sinclair/typebox`).
 export function typeboxResolver<T extends TObject>(schema: T): Resolver<Static<T>> {
   return async (values, _context, options) => {
     const fieldErrors: Record<string, FieldError> = {};
@@ -16,6 +12,7 @@ export function typeboxResolver<T extends TObject>(schema: T): Resolver<Static<T
       // TypeBox paths are JSON pointers ("/password"); react-hook-form uses dotted names.
       const name = issue.path.split('/').slice(1).join('.');
       if (fieldErrors[name]) continue;
+      // Schemas may set `errorMessage` to override TypeBox's English message.
       const custom: unknown = issue.schema.errorMessage;
       fieldErrors[name] = {
         type: String(issue.type),

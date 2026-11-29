@@ -1,7 +1,5 @@
 import { type Env, EnvValidationError, parseEnv } from '@/lib/env.schema';
 
-export type { Env } from '@/lib/env.schema';
-
 function loadEnv(): Env {
   try {
     return parseEnv(process.env);

@@ -1,20 +1,13 @@
 import { Elysia } from 'elysia';
 import { env } from '@/lib/env';
 
-/**
- * - script-src 'self': index.html has no inline scripts (the theme bootstrap is /theme-init.js),
- *   so no hashes or nonces are needed.
- * - style-src 'unsafe-inline': Recharts and the shadcn chart set `style` attributes and inject
- *   <style> elements at runtime (as do Sonner and Radix positioning). Nonces cannot cover style
- *   attributes, so dropping it would break the charts, toasts and popovers. Inline styles cannot
- *   run code; scripts stay strict.
- * - img-src https: + data:: link previews show third-party og:images; QR codes and some icons are
- *   data: URLs.
- */
+// script-src stays strict: index.html has no inline scripts (theme bootstrap is /theme-init.js).
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self'",
+  // Recharts, Sonner and Radix set inline style attributes, which nonces cannot cover.
   "style-src 'self' 'unsafe-inline'",
+  // Third-party og:image previews; QR codes are data: URLs.
   "img-src 'self' data: https:",
   "connect-src 'self'",
   "font-src 'self'",
@@ -24,7 +17,7 @@ export const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-/** Cheap headers that apply to every response, redirects included. */
+/** Headers for every response, redirects included. */
 export function baseSecurityHeaders(production: boolean): Record<string, string> {
   return {
     'x-content-type-options': 'nosniff',
@@ -34,7 +27,6 @@ export function baseSecurityHeaders(production: boolean): Record<string, string>
   };
 }
 
-/** Headers that only matter for documents (HTML, and JSON that could be framed or sniffed). */
 export const DOCUMENT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'content-security-policy': CONTENT_SECURITY_POLICY,
   'x-frame-options': 'DENY',
@@ -47,11 +39,7 @@ export function stripDocumentSecurityHeaders(headers: Record<string, unknown>): 
   for (const name of Object.keys(DOCUMENT_SECURITY_HEADERS)) delete headers[name];
 }
 
-/**
- * Sets the security headers on every response (API, static assets, SPA shell, errors) from
- * onRequest (always global in Elysia), so they are already in `set.headers` whichever hook or
- * handler produces the response. Elysia merges `set.headers` into returned Response objects too.
- */
+// onRequest is always global, so the headers are in `set.headers` whatever produces the response.
 export function createSecurityHeaders(production: boolean) {
   const headers: Readonly<Record<string, string>> = {
     ...baseSecurityHeaders(production),

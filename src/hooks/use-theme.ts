@@ -74,10 +74,8 @@ function toggleTheme(): void {
   setThemePreference(resolvedTheme === 'dark' ? 'light' : 'dark');
 }
 
-/**
- * Light/dark theme stored in localStorage, following prefers-color-scheme while the preference is
- * 'system'. Styling relies only on the `.dark` class on <html>.
- */
+// Follows prefers-color-scheme while the stored preference is 'system'; styling relies only on
+// the `.dark` class on <html>.
 export function useTheme() {
   const currentPreference = useSyncExternalStore(subscribe, () => preference);
   const currentResolved = useSyncExternalStore(subscribe, () => resolvedTheme);

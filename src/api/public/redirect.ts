@@ -12,11 +12,8 @@ import { redirectDeps } from '@/domains/redirect/redirect.api';
 import { getClientIp } from '@/lib/client-ip';
 import { consumeRateLimit } from '@/lib/redis';
 
-/**
- * Generous anti-abuse ceiling: real visitors never get near it, a single address hammering codes
- * does. Not the `rateLimit` macro: SPA paths (/login, /dashboard/...) must not spend a Redis round
- * trip, and for codes the check runs concurrently with the cache read (see handleRedirect).
- */
+// Not the `rateLimit` macro: SPA paths must not spend a Redis round trip, and for codes the
+// check runs concurrently with the cache read.
 const REDIRECT_RATE_LIMIT: RateLimitRule = { name: 'redirect', windowSec: 60, ip: 600 };
 
 function admission(request: Request, ip: string | null): RedirectAdmission {
@@ -26,10 +23,7 @@ function admission(request: Request, ip: string | null): RedirectAdmission {
   };
 }
 
-/**
- * GET /:code. Mounted at the root after /api and /health and before the SPA fallback. Static
- * asset routes (e.g. /favicon.svg) still win because Elysia prefers static paths over params.
- */
+// Mount after /api and /health, before the SPA fallback; static assets win over params.
 export const redirectRoute = new Elysia({ name: 'public.redirect' }).get(
   '/:code',
   async ({ params, request, server, set, status }) => {

@@ -2,26 +2,16 @@ import { RedisClient } from 'bun';
 import { env } from '@/lib/env';
 import { withTimeout } from '@/lib/timeout';
 
-/**
- * Budget for Redis calls on the request path (redirect cache, rate limit, click publish). Past it
- * the caller degrades (Postgres fallback, fail-open) instead of waiting on a sick Redis.
- */
+/** Request-path budget: past it callers degrade (Postgres fallback, fail-open) instead of waiting. */
 export const REDIS_REQUEST_TIMEOUT_MS = 100;
 
 export interface RedisClientOptions {
-  /**
-   * Queue commands while disconnected (default true). Request-serving clients turn it off so an
-   * outage fails commands immediately instead of piling up pending promises per request.
-   */
+  /** Off for request-serving clients so an outage fails fast instead of piling up promises. */
   offlineQueue?: boolean;
 }
 
-/**
- * New client to the configured Redis. Blocking commands (XREADGROUP BLOCK, BRPOP) must use their
- * own client: they hold the connection and would stall every other command queued behind them.
- */
+// Blocking commands (XREADGROUP BLOCK) need their own client: they stall everything queued behind.
 export function createRedisClient(options: RedisClientOptions = {}): RedisClient {
-  // Bun connects lazily on the first command and reconnects automatically.
   return new RedisClient(env.REDIS_URL, {
     connectionTimeout: 5_000,
     autoReconnect: true,
@@ -30,13 +20,9 @@ export function createRedisClient(options: RedisClientOptions = {}): RedisClient
   });
 }
 
-/** Shared client for non-blocking commands. Fails fast while Redis is unreachable. */
 export const redis = createRedisClient({ offlineQueue: false });
 
-/**
- * Opens the shared client's connection up front. Without an offline queue, the first commands of
- * a lazily connecting client would fail instead of waiting for it.
- */
+// Without an offline queue, the first commands of a lazily connecting client would fail.
 export async function connectRedis(timeoutMs = 2_000): Promise<void> {
   await withTimeout(redis.connect(), timeoutMs, 'redis connect');
 }
@@ -59,14 +45,10 @@ return { count, redis.call('TTL', KEYS[1]) }
 
 export interface RateLimitResult {
   allowed: boolean;
-  /** Seconds until the window resets, only when the request was rejected. */
   retryAfter: number | null;
 }
 
-/**
- * Fixed-window rate limit counter: records one hit on `key` and reports whether it is allowed.
- * Rejects with TimeoutError after REDIS_REQUEST_TIMEOUT_MS; callers decide whether to fail open.
- */
+/** Rejects with TimeoutError after REDIS_REQUEST_TIMEOUT_MS; callers decide whether to fail open. */
 export async function consumeRateLimit(
   key: string,
   windowSeconds: number,

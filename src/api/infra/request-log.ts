@@ -13,10 +13,7 @@ interface RequestMeta {
   log: Logger;
 }
 
-/**
- * Per-request data keyed by the Request object itself: available from onRequest (before parse
- * and derive) through onError and onAfterResponse, without widening every route's context type.
- */
+// Keyed by Request: reachable from onRequest to onAfterResponse without widening route contexts.
 const requests = new WeakMap<Request, RequestMeta>();
 
 const baseLog = logger.child({ component: 'http' });
@@ -27,7 +24,6 @@ export function pickRequestId(inbound: string | null, fromTrustedProxy: boolean)
   return crypto.randomUUID();
 }
 
-/** Logger bound to the request id (falls back to the base logger outside a request). */
 export function requestLogger(request: Request): Logger {
   return requests.get(request)?.log ?? baseLog;
 }
@@ -41,12 +37,7 @@ function responseStatus(responseValue: unknown, fallback: number | string | unde
   return typeof fallback === 'number' ? fallback : 200;
 }
 
-/**
- * Assigns `x-request-id` (echoed in the response) and writes one structured access log line per
- * request: method, path (never the query string, which may carry tokens), status and duration.
- * /health is skipped (probed every few seconds); redirects log at debug level to keep the hot
- * path's log volume down.
- */
+// Logs the path, never the query string (it may carry tokens). Redirects log at debug: hot path.
 export const requestLog = new Elysia({ name: 'infra.request-log' })
   .onRequest(({ request, server, set }) => {
     const id = pickRequestId(

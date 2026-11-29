@@ -21,10 +21,8 @@ import { withTimeout } from '@/lib/timeout';
 
 const log = logger.child({ domain: 'redirect' });
 
-/**
- * Upper bound of XADDs awaiting a reply. withTimeout cannot cancel a command stuck on a half-open
- * connection, so past this many clicks are dropped instead of piling up promises in memory.
- */
+// withTimeout cannot cancel a command stuck on a half-open connection, so past this many
+// pending XADDs clicks are dropped instead of piling up promises.
 const MAX_PENDING_PUBLISHES = 1_000;
 /** Only for logging: a slow publish never delays the response anyway. */
 const PUBLISH_TIMEOUT_MS = 1_000;
@@ -83,11 +81,8 @@ export const redirectDeps: RedirectDeps = {
   onError: (message, err) => log.warn(message, { err }),
 };
 
-/**
- * Called after deleting links (once the DELETE has committed): stores the negative marker so the
- * next hits are answered from Redis without a Postgres round trip. Plain SET on purpose: it must
- * overwrite any positive entry, while redirect cache fills use SET NX and so never undo it.
- */
+// Call after the DELETE commits. Plain SET on purpose: it must overwrite any positive entry,
+// while cache fills use SET NX and so never undo it.
 export async function invalidateLinkCache(codes: readonly string[]): Promise<void> {
   if (codes.length === 0) return;
   try {

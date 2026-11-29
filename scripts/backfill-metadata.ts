@@ -1,13 +1,5 @@
-/**
- * Re-enqueues metadata scraping for links without a title:
- * `bun run metadata:backfill [--limit=N] [--dry-run]`.
- * READS the database in DATABASE_URL and WRITES jobs to the `metadata` stream in REDIS_URL (the
- * worker then updates the links). Meant to be run by an operator, never automatically.
- *
- * Newest links first, at most --limit (default 500, max 10000) per run. Safe to repeat: jobs are
- * idempotent and never erase stored metadata. Links whose page has no title (non-HTML, 404...)
- * stay without one and are picked again on every run.
- */
+// Re-enqueues metadata jobs for untitled links. WRITES to the `metadata` stream in REDIS_URL:
+// operator-only, never automatic. Safe to repeat: jobs are idempotent and never erase metadata.
 
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 10_000;

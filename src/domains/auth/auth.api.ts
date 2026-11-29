@@ -32,11 +32,8 @@ async function countActiveAdmins(): Promise<number> {
   return row?.total ?? 0;
 }
 
-/**
- * Promotes `userId` to admin when their email is in ADMIN_EMAILS, is verified, and they are not
- * one yet. Unverified addresses never count: anyone can sign up with any email. A single
- * conditional UPDATE, so concurrent sign-ins cannot race on a read-then-write.
- */
+// Only verified emails count (anyone can sign up with any address). A single conditional
+// UPDATE, so concurrent sign-ins cannot race on a read-then-write.
 async function promoteListedAdmin(userId: string): Promise<void> {
   if (ADMIN_EMAILS.size === 0) return;
   const promoted = await db
@@ -57,18 +54,12 @@ async function promoteListedAdmin(userId: string): Promise<void> {
   if (promoted.length > 0) log.info('User promoted to admin via ADMIN_EMAILS', { userId });
 }
 
-/**
- * Codes of the links of users being deleted, collected in `user.delete.before` (the links still
- * exist) and invalidated in `user.delete.after`, which runs after the DELETE commits: invalidating
- * earlier would let a redirect re-cache a link the uncommitted DELETE is about to remove. An entry
- * left by a failed deletion is overwritten by the next attempt.
- */
+// Collected in `user.delete.before`, invalidated in `user.delete.after` (post-commit): earlier
+// would let a redirect re-cache a link the uncommitted DELETE is about to remove.
 const pendingUserLinkCodes = new Map<string, string[]>();
 
-/**
- * Rejects the operation if `userId` is the only active admin. Read-only check: two admins
- * demoting each other at the very same instant could still race (acceptable for an admin UI).
- */
+// Read-only check: two admins demoting each other at the same instant could still race
+// (acceptable for an admin UI).
 async function assertNotLastAdmin(userId: string): Promise<void> {
   const [target] = await db
     .select({ role: user.role, banned: user.banned })

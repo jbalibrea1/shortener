@@ -11,7 +11,7 @@ export interface OriginCheckInput {
   hasCookie: boolean;
 }
 
-/** Our state-changing routes. Better Auth (/api/auth/*) runs its own origin check. */
+// Better Auth (/api/auth/*) runs its own origin check.
 function isGuardedRoute(method: string, path: string): boolean {
   if (SAFE_METHODS.has(method.toUpperCase())) return false;
   if (!path.startsWith('/api/')) return false;
@@ -22,22 +22,16 @@ function originOfReferer(referer: string): string | null {
   return URL.canParse(referer) ? new URL(referer).origin : null;
 }
 
-/**
- * CSRF defence on top of SameSite=Lax cookies: a state-changing request is rejected when its
- * Origin (or, if absent, its Referer's origin) is not one of ours. When both are missing it is
- * only allowed without cookies: browsers always send Origin on cross-site POST/DELETE, so a
- * cookie-bearing mutation without either comes from something we cannot vouch for, while
- * anonymous API clients (curl, scripts creating links) keep working.
- */
+/** CSRF defence on top of SameSite=Lax: the Origin (or Referer) of a mutation must be ours. */
 export function isAllowedOrigin(input: OriginCheckInput, allowed: readonly string[]): boolean {
   if (!isGuardedRoute(input.method, input.path)) return true;
 
   const source = input.origin ?? (input.referer ? originOfReferer(input.referer) : null);
+  // Browsers always send Origin cross-site; without either, only cookieless clients (curl) pass.
   if (input.origin === null && input.referer === null) return !input.hasCookie;
   return source !== null && allowed.includes(source);
 }
 
-/** onRequest hooks are always global: this guards every route, including future ones. */
 export const originCheck = new Elysia({ name: 'infra.origin-check' }).onRequest(
   ({ request, status }) => {
     // GET (incl. the redirect hot path) returns before parsing the URL or reading headers.

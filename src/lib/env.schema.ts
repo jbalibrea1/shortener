@@ -8,24 +8,16 @@ export const EnvSchema = t.Object({
     default: 'development',
   }),
   PORT: t.Number({ minimum: 1, maximum: 65535, multipleOf: 1, default: 3000 }),
-  /** Interface the HTTP server binds to. `127.0.0.1` keeps a dev server off the LAN. */
+  /** `127.0.0.1` keeps a dev server off the LAN. */
   HOST: t.String({ minLength: 1, default: '0.0.0.0' }),
   DATABASE_URL: t.String({ minLength: 1 }),
   REDIS_URL: t.String({ minLength: 1 }),
   BETTER_AUTH_SECRET: t.String({ minLength: 32 }),
   BETTER_AUTH_URL: t.String({ minLength: 1 }),
   PUBLIC_BASE_URL: t.String({ minLength: 1 }),
-  /**
-   * Comma-separated, case-insensitive. Users with one of these emails become admins on sign-in,
-   * but only once their email is verified, which is not implemented yet: until then this is inert
-   * and the first admin is created with `bun run admin:promote <email>`.
-   */
+  // Inert until email verification exists (only verified emails are promoted): use admin:promote.
   ADMIN_EMAILS: t.String({ default: '' }),
-  /**
-   * Comma-separated IPs/CIDRs of the reverse proxies in front of the app (e.g. the Docker network
-   * of Traefik). Only requests whose socket peer is in this list have their X-Forwarded-For and
-   * X-Request-Id believed. Empty (default): the socket peer is the client.
-   */
+  // Reverse proxy IPs/CIDRs whose X-Forwarded-For and X-Request-Id are believed.
   TRUSTED_PROXIES: t.String({ default: '' }),
 });
 
@@ -33,7 +25,9 @@ export type Env = Static<typeof EnvSchema>;
 
 type EnvKey = keyof Env;
 
-const ENV_KEYS = Object.keys(EnvSchema.properties) as EnvKey[];
+const ENV_KEYS = Object.keys(EnvSchema.properties).filter(
+  (key): key is EnvKey => key in EnvSchema.properties,
+);
 
 // TypeBox string formats are not registered by default, so URL shape and scheme are checked here.
 const URL_PROTOCOLS: Partial<Record<EnvKey, readonly string[]>> = {
@@ -53,11 +47,7 @@ export class EnvValidationError extends Error {
   }
 }
 
-/**
- * Pure parser: reads only the known keys from `source`, applies defaults and coercion,
- * and throws EnvValidationError listing the invalid keys. Messages never include values,
- * so secrets cannot leak into logs.
- */
+/** Error messages never include values, so secrets cannot leak into logs. */
 export function parseEnv(source: Record<string, string | undefined>): Env {
   const raw: Record<string, string> = {};
   for (const key of ENV_KEYS) {

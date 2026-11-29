@@ -15,10 +15,8 @@ export type SessionUser = Session['user'];
 
 export const sessionQueryKey = ['session'] as const;
 
-/**
- * Single source of truth for the session on the client (header, guards, settings). Route guards
- * read it with `ensureQueryData`, so after signing in/out call `refreshSession` / `clearSession`.
- */
+// Client session source of truth; guards read it via `ensureQueryData`, so after signing
+// in/out call `refreshSession` / `clearSession`.
 export const sessionQueryOptions = queryOptions({
   queryKey: sessionQueryKey,
   queryFn: async (): Promise<Session | null> => {

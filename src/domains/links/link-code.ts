@@ -15,7 +15,6 @@ export function isReservedPath(segment: string): boolean {
   return RESERVED.has(segment.toLowerCase());
 }
 
-/** True if `code` is shaped like a short code and is not a reserved app path. */
 export function isValidLinkCode(code: string): boolean {
   return SHORT_CODE_REGEX.test(code) && !isReservedPath(code);
 }

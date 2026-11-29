@@ -50,12 +50,8 @@ const RETENTION_CHECK_MS = 60 * 60 * 1000;
 const METADATA_CONCURRENCY = 4;
 const METADATA_CLAIM_INTERVAL_MS = 15_000;
 const METADATA_PROMOTE_INTERVAL_MS = 1_000;
-/**
- * Touched by the click loop after every successful iteration (at most every HEARTBEAT_MS). The
- * container healthcheck fails when it gets stale: the worker has no HTTP port to probe, and a
- * live process stuck on Redis/Postgres errors is not healthy. Fixed path (not os.tmpdir(), which
- * follows TMPDIR): it must match the worker healthcheck in docker-compose.yml exactly.
- */
+// The worker has no HTTP port, so the healthcheck watches this file going stale. Fixed path
+// (not os.tmpdir()): it must match the healthcheck in docker-compose.yml exactly.
 const HEARTBEAT_FILE = '/tmp/shortener-worker.heartbeat';
 const HEARTBEAT_MS = 10_000;
 
@@ -63,9 +59,7 @@ let stopping = false;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// ---------------------------------------------------------------------------------------------
 // Clicks
-// ---------------------------------------------------------------------------------------------
 
 const deliveries = new DeliveryTracker();
 
@@ -76,11 +70,8 @@ async function storeEntries(entries: readonly StreamEntry[]): Promise<number> {
   return persistClicks(await enrichEvents(clicks));
 }
 
-/**
- * A batch failed on its content (not infrastructure): store entries one by one so only the bad
- * ones are retried, and move those that keep failing to the dead-letter stream. Transient errors
- * are rethrown so the whole batch waits for the next retry.
- */
+// Content failure: store one by one so only bad entries retry (then dead-letter). Transient
+// errors are rethrown so the whole batch waits for the next retry.
 async function isolatePoisonEntries(client: RedisClient, entries: StreamEntry[]): Promise<void> {
   let retryLater = 0;
   for (const entry of entries) {
@@ -121,11 +112,8 @@ async function processClickEntries(client: RedisClient, entries: StreamEntry[]):
   deliveries.settle(ids);
 }
 
-/**
- * Own error handling: a failed write (e.g. read-only /tmp) must not be mistaken for a failed click
- * batch, which would reset the consumer and re-read pending entries. The stale file then makes
- * the healthcheck report the problem.
- */
+// A failed write must not look like a failed click batch (that would reset the consumer);
+// the stale file already makes the healthcheck report it.
 async function writeHeartbeat(now: number): Promise<void> {
   try {
     await Bun.write(HEARTBEAT_FILE, String(now));
@@ -172,15 +160,10 @@ async function runClickConsumer(client: RedisClient): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Metadata
-// ---------------------------------------------------------------------------------------------
 
-/**
- * Runs one entry to completion and acks it according to the outcome, through `ops` (the reader
- * client is busy with XREADGROUP BLOCK). Never rejects: on an infrastructure error the entry is
- * left pending and gets claimed again once idle.
- */
+// Acks through `ops` (the reader is busy with XREADGROUP BLOCK). Never rejects: on infra errors
+// the entry stays pending and is claimed again once idle.
 async function handleMetadataEntry(ops: RedisClient, entry: StreamEntry): Promise<void> {
   const job = fromMetadataFields(entry.fields);
   try {
@@ -288,9 +271,7 @@ async function runMetadataConsumer(reader: RedisClient, ops: RedisClient): Promi
   await Promise.all(inFlight.values());
 }
 
-// ---------------------------------------------------------------------------------------------
 // Retention
-// ---------------------------------------------------------------------------------------------
 
 async function runRetentionOnce(): Promise<void> {
   if (!(await acquireRetentionLock(utcDay(new Date()), consumer))) return;
@@ -319,9 +300,7 @@ async function runRetentionScheduler(): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Lifecycle
-// ---------------------------------------------------------------------------------------------
 
 // The shared client (salts, retention lock) has no offline queue: connect it before the loops.
 // Failures are retried by the loops themselves.

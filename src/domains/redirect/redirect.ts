@@ -14,15 +14,12 @@ export interface LinkTarget {
   url: string;
 }
 
-/**
- * `if-absent` (SET NX) is used when filling the cache after a Postgres read: that read may be
- * stale by the time the write lands, and must never replace the `__none__` marker a concurrent
- * deletion stored (plain SET), nor a fresher entry written by another request.
- */
+// Cache fills after a Postgres read use `if-absent` (SET NX): a stale read must never replace
+// a concurrent deletion's `__none__` marker nor a fresher entry.
 export type CacheWriteMode = 'if-absent' | 'overwrite';
 
 export interface LinkCacheStore {
-  get(key: string): Promise<string | null>;
+  get: (key: string) => Promise<string | null>;
   set(key: string, value: string, ttlSeconds: number, mode: CacheWriteMode): Promise<void>;
 }
 
@@ -36,10 +33,7 @@ export interface RedirectDeps {
   now?: () => number;
 }
 
-/**
- * Anti-abuse check for one redirect: resolves to the seconds to wait when the caller is over its
- * limit, or null when allowed. Must not reject (fail open).
- */
+/** Resolves to the seconds to wait when over the limit, or null. Must not reject (fail open). */
 export type RedirectAdmission = () => Promise<number | null>;
 
 export interface RedirectRequest {
@@ -127,9 +121,8 @@ export async function handleRedirect(
 ): Promise<RedirectOutcome> {
   if (!isValidLinkCode(request.code)) return { kind: 'not-a-code' };
 
-  // The rate limit and the cache read are independent Redis round trips: run them together so
-  // the limit adds no latency to a cache hit. It is settled before Postgres is touched, so a
-  // limited caller cannot make the database work.
+  // Run concurrently so the limit adds no latency to a cache hit; settled before Postgres is
+  // touched, so a limited caller cannot make the database work.
   const admit = request.admit ?? admitAll;
   const [retryAfterSec, cached] = await Promise.all([
     admit().catch(() => null),

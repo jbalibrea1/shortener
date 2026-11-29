@@ -2,21 +2,17 @@ import { env } from '@/lib/env';
 import { type IpRangeList, normalizeIp, parseIpRangeList } from '@/lib/ip-ranges';
 import { type Logger, logger } from '@/lib/logger';
 
-/**
- * Header the server sets (overwriting any client value) before handing requests to Better Auth,
- * so its rate limiter keys on the resolved client IP instead of a spoofable X-Forwarded-For.
- */
+// Overwritten before Better Auth sees the request, so its rate limiter cannot be spoofed.
 export const CLIENT_IP_HEADER = 'x-shortener-client-ip';
 
-/** Structural slice of Bun's `Server` (null when driven via `app.handle` in tests). */
+/** Slice of Bun's `Server` (null under `app.handle` in tests). */
 export interface RequestIpSource {
   requestIP(request: Request): { address: string } | null;
 }
 
-/** Validated at startup by env.schema.ts, so parsing cannot throw here. */
 const trustedProxies: IpRangeList = parseIpRangeList(env.TRUSTED_PROXIES);
 
-/** `1.2.3.4:5678` and `[::1]:5678` (some proxies append the port) -> bare address. */
+// Some proxies append the port: `1.2.3.4:5678`, `[::1]:5678`.
 function stripPort(entry: string): string {
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(entry);
   if (bracketed?.[1]) return bracketed[1];
@@ -24,14 +20,7 @@ function stripPort(entry: string): string {
   return v4WithPort?.[1] ?? entry;
 }
 
-/**
- * Pure resolution of the client address:
- * - peer not a trusted proxy (or no peer): the peer itself; X-Forwarded-For is ignored because
- *   anyone can send it.
- * - peer trusted: walk X-Forwarded-For from the right (each proxy appends the address it saw),
- *   skipping trusted hops; the first untrusted one is the client. Entries left of it were written
- *   by the client and are never used. A malformed entry stops the walk at the last good hop.
- */
+// X-Forwarded-For counts only from a trusted peer; the right-most untrusted hop is the client.
 export function resolveClientIp(
   peer: string | null,
   forwardedFor: string | null,
@@ -40,6 +29,7 @@ export function resolveClientIp(
   const peerIp = peer ? normalizeIp(peer) : null;
   if (!peerIp || !forwardedFor || !trusted.contains(peerIp)) return peerIp;
 
+  // Entries left of the client are client-written; a malformed hop stops the walk.
   const hops = forwardedFor.split(',');
   let candidate = peerIp;
   for (let index = hops.length - 1; index >= 0; index--) {
@@ -48,16 +38,10 @@ export function resolveClientIp(
     candidate = hop;
     if (!trusted.contains(hop)) return hop;
   }
-  // Every hop is a trusted proxy: the left-most one is the closest thing to a client.
   return candidate;
 }
 
-/**
- * Logs a single warning per process the first time X-Forwarded-For arrives from a peer outside
- * TRUSTED_PROXIES. Behind a misconfigured proxy every visitor then shares the proxy's IP (one
- * rate-limit bucket, no geo analytics); once is enough to spot it without flooding the logs when
- * clients forge the header.
- */
+// Warn once: a misconfigured proxy shows up without flooding logs when clients forge the header.
 export function createUntrustedForwardWarning(log: Pick<Logger, 'warn'>): (peer: string) => void {
   let warned = false;
   return (peer) => {
@@ -77,7 +61,6 @@ function peerAddress(request: Request, server: RequestIpSource | null | undefine
   return server?.requestIP(request)?.address ?? null;
 }
 
-/** True when the socket peer is one of TRUSTED_PROXIES (its forwarding headers are believed). */
 export function isTrustedPeer(
   request: Request,
   server: RequestIpSource | null | undefined,
@@ -86,10 +69,7 @@ export function isTrustedPeer(
   return peer !== null && trustedProxies.contains(peer);
 }
 
-/**
- * Client IP for rate limiting, click analytics and logs. The only place that reads
- * X-Forwarded-For: every caller must go through here.
- */
+/** The only place that reads X-Forwarded-For: every caller must go through here. */
 export function getClientIp(
   request: Request,
   server: RequestIpSource | null | undefined,
@@ -102,7 +82,6 @@ export function getClientIp(
   return resolveClientIp(peer, forwardedFor, trustedProxies);
 }
 
-/** Copy of `request` whose CLIENT_IP_HEADER holds the resolved client IP (or nothing). */
 export function withClientIpHeader(request: Request, ip: string | null): Request {
   const headers = new Headers(request.headers);
   headers.delete(CLIENT_IP_HEADER);

@@ -222,10 +222,7 @@ function AppHeader() {
   );
 }
 
-/**
- * Signed-in app frame (dashboard + admin): shadcn inset sidebar, collapsible to icons on
- * desktop and an off-canvas sheet on mobile, plus a header bar with trigger and breadcrumb.
- */
+/** Signed-in app frame (dashboard + admin): collapsible sidebar (sheet on mobile) plus header. */
 export function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   // The sidebar primitive persists its state in the `sidebar_state` cookie; restore it here.
   const [defaultOpen] = useState(() => !document.cookie.includes('sidebar_state=false'));

@@ -28,9 +28,7 @@ const RETENTION_BATCH = 5_000;
 export const CLICKS_DEAD_STREAM = 'clicks:dead';
 const CLICKS_DEAD_STREAM_MAX_LEN = 100_000;
 
-// ---------------------------------------------------------------------------------------------
-// Stream access (each consumer uses its own client: XREADGROUP BLOCK holds the connection)
-// ---------------------------------------------------------------------------------------------
+// Each consumer uses its own client: XREADGROUP BLOCK holds the connection.
 
 export async function ensureClickGroup(client: RedisClient): Promise<void> {
   try {
@@ -85,10 +83,7 @@ export async function ackClicks(client: RedisClient, ids: readonly string[]): Pr
   await client.send('XACK', [CLICKS_STREAM, CLICKS_GROUP, ...ids]);
 }
 
-/**
- * Copies a poison entry (original fields + source id + error name) to the dead-letter stream,
- * then acks it. A crash in between only duplicates it in the dead-letter stream.
- */
+// Copy then ack: a crash in between only duplicates the entry in the dead-letter stream.
 export async function deadLetterClick(
   client: RedisClient,
   entry: StreamEntry,
@@ -109,10 +104,6 @@ export async function deadLetterClick(
   ]);
   await ackClicks(client, [entry.id]);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Enrichment
-// ---------------------------------------------------------------------------------------------
 
 const saltCache = new Map<string, string>();
 
@@ -147,30 +138,20 @@ export async function enrichEvents(batch: readonly StreamClick[]): Promise<Enric
   );
 }
 
-// ---------------------------------------------------------------------------------------------
-// Persistence
-// ---------------------------------------------------------------------------------------------
-
 const byKey =
   <T>(key: (row: T) => string) =>
   (a: T, b: T) =>
     key(a).localeCompare(key(b));
 
-/**
- * Writes a batch in a single transaction: raw clicks, atomic counter increments on `links` and
- * upserts of the daily aggregates. Idempotent: clicks already stored (same stream id, e.g. an
- * entry redelivered after a crash before XACK) are skipped by ON CONFLICT and counted nowhere.
- * Every key is locked/upserted in sorted order so concurrent workers cannot deadlock. Returns the
- * number of clicks newly stored.
- */
+// Idempotent: redelivered stream ids are skipped by ON CONFLICT and counted nowhere. Keys are
+// locked/upserted in sorted order so concurrent workers cannot deadlock.
 export async function persistClicks(batch: readonly EnrichedClick[]): Promise<number> {
   if (batch.length === 0) return 0;
   const linkIds = [...new Set(batch.map((click) => click.linkId))];
 
   return db.transaction(async (tx) => {
-    // Links deleted after the click was published would fail the FK. Locking them (in id order)
-    // blocks their deletion until commit and serializes the counter UPDATE below across workers
-    // in a deterministic order. NO KEY UPDATE does not block FK checks of other inserts.
+    // Locking (in id order) blocks deletion until commit, so the FK cannot fail, and serializes
+    // the counter UPDATE. NO KEY UPDATE does not block FK checks of other inserts.
     const existing = await tx
       .select({ id: links.id })
       .from(links)
@@ -236,10 +217,6 @@ export async function persistClicks(batch: readonly EnrichedClick[]): Promise<nu
     return inserted.length;
   });
 }
-
-// ---------------------------------------------------------------------------------------------
-// Retention
-// ---------------------------------------------------------------------------------------------
 
 /** Lock so only one worker per UTC day runs retention. Held for 48 h: it is a once-a-day job. */
 export async function acquireRetentionLock(day: string, owner: string): Promise<boolean> {

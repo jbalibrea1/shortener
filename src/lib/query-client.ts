@@ -7,17 +7,12 @@ const NON_RETRYABLE_STATUS = new Set([401, 403, 404]);
 
 let handleUnauthorized: (() => Promise<void>) | null = null;
 
-/**
- * Registers what to do when an API call answers 401 (session expired or revoked while the cached
- * session still says signed in). Registered from main.tsx so this module never imports the
- * router, which itself depends on the query client. Concurrent 401s run the handler once.
- */
+// Registered from main.tsx so this module never imports the router (which depends on it).
 export function setOnUnauthorized(handler: () => Promise<void>): void {
   handleUnauthorized = dedupeInFlight(handler);
 }
 
-// Only Eden calls throw ApiError. Better Auth errors (AuthClientError) are left out on purpose:
-// sign-in answers 401 for a wrong password, which must not trigger a redirect.
+// Better Auth errors are skipped on purpose: a wrong password answers 401 too.
 function onError(error: unknown): void {
   if (!isApiError(error) || error.status !== 401 || !handleUnauthorized) return;
   handleUnauthorized().catch((cause: unknown) => {

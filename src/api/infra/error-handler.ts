@@ -11,10 +11,7 @@ function validationDetails(error: Readonly<ValidationError>): { path: string; me
   }));
 }
 
-/**
- * Global error mapping to the `{ error, code }` body for every error kind Elysia emits. Internal
- * errors return a generic 500 and are logged with the request id (never the body or query).
- */
+/** Maps every Elysia error to `{ error, code }`; internal ones become a generic 500. */
 export const errorHandler = new Elysia({ name: 'infra.error-handler' }).onError(
   { as: 'global' },
   ({ code, error, status, request, path }) => {
@@ -40,8 +37,7 @@ export const errorHandler = new Elysia({ name: 'infra.error-handler' }).onError(
         if (typeof code === 'number') return status(code, error.response);
     }
 
-    // UNKNOWN, INTERNAL_SERVER_ERROR and response-schema violations. Path only (no query string)
-    // and a log-safe error: DB errors would otherwise carry SQL parameters.
+    // Path only (no query string) and a log-safe error: DB errors would carry SQL parameters.
     requestLogger(request).error('Unhandled error', {
       method: request.method,
       path,

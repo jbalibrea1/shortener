@@ -5,20 +5,15 @@ import { getClientIp, type RequestIpSource } from '@/lib/client-ip';
 import { parseIp } from '@/lib/ip-ranges';
 import { consumeRateLimit, type RateLimitResult } from '@/lib/redis';
 
-/**
- * Fixed-window rule. Authenticated requests (a `user` resolved by an auth macro) are counted per
- * user with `user`; anonymous ones per client IP with `ip`. A missing limit means "not limited"
- * for that kind of caller (e.g. admin routes only set `user`: they always have one).
- */
+/** Authenticated callers count against `user`, anonymous ones against `ip`; unset means unlimited. */
 export interface RateLimitRule {
-  /** Bucket name, part of the Redis key: rules with the same name share counters. */
+  /** Rules with the same name share counters. */
   name: string;
   windowSec: number;
   ip?: number;
   user?: number;
 }
 
-/** Records one hit; rejects (e.g. TimeoutError) when the backend is unavailable. */
 export type RateLimitStore = (
   key: string,
   windowSec: number,
@@ -37,11 +32,7 @@ function userIdOf(context: object): string | null {
   return typeof user.id === 'string' ? user.id : null;
 }
 
-/**
- * What an anonymous caller is counted as. IPv6 is keyed by its /64: a single subscriber or VM
- * normally gets a whole /64 and can rotate through it freely, so per-/128 counters would never
- * fill. IPv4 (including IPv4-mapped IPv6, unwrapped by parseIp) stays per address.
- */
+// IPv6 is keyed by /64: one subscriber usually owns a whole /64 and can rotate through it.
 export function rateLimitIpSubject(ip: string): string {
   const parsed = parseIp(ip);
   if (!parsed) return ip;
@@ -50,7 +41,6 @@ export function rateLimitIpSubject(ip: string): string {
   return `${prefix.toString()}/64`;
 }
 
-/** Which counter a request hits under `rule`, or null when it is not limited. */
 export function rateLimitBucket(
   rule: RateLimitRule,
   userId: string | null,
@@ -68,11 +58,7 @@ export function rateLimitBucket(
 
 export const RATE_LIMITED_BODY = { error: 'Too many requests', code: 'RATE_LIMITED' } as const;
 
-/**
- * Records one hit on `bucket`. Returns the seconds to wait when it is over the limit, or null when
- * allowed. On store errors (Redis down, ~100 ms timeout) it fails open and returns null: an
- * outage must not take the site down with it.
- */
+/** Seconds to wait when over the limit, else null. Fails open: a Redis outage must not block. */
 export async function hitRateLimit(
   store: RateLimitStore,
   rule: RateLimitRule,
@@ -97,10 +83,7 @@ export type ClientIpResolver = (
   server: RequestIpSource | null | undefined,
 ) => string | null;
 
-/**
- * Elysia macro `rateLimit: RateLimitRule`. Runs after the auth macros' resolve (Elysia orders
- * resolve before beforeHandle), so it sees `user`. One Redis round trip per request, fails open.
- */
+// beforeHandle runs after the auth macros' resolve, so `user` is already set.
 export function createRateLimitPlugin(
   store: RateLimitStore,
   clientIp: ClientIpResolver = getClientIp,

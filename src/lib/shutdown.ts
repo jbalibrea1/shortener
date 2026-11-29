@@ -4,10 +4,7 @@ type Cleanup = () => Promise<void> | void;
 
 const FORCE_EXIT_MS = 10_000;
 
-/**
- * Runs `cleanup` once on SIGTERM/SIGINT and exits. A second signal or a cleanup that
- * exceeds FORCE_EXIT_MS forces the exit so the process never hangs on shutdown.
- */
+/** A second signal or a cleanup past FORCE_EXIT_MS forces the exit. */
 export function registerShutdown(name: string, cleanup: Cleanup): void {
   let shuttingDown = false;
 
@@ -18,9 +15,7 @@ export function registerShutdown(name: string, cleanup: Cleanup): void {
     }
     shuttingDown = true;
 
-    // Arm the forced exit before anything that can throw: when the parent process (e.g.
-    // `bun run --parallel`) dies first, writing to its closed stdout throws, and a handler that
-    // threw before this point would leave the process running forever.
+    // Armed before anything that can throw: logging to a dead parent's stdout throws.
     const force = setTimeout(() => {
       safeLog(() =>
         logger.error('Shutdown timed out, forcing exit', { name, timeoutMs: FORCE_EXIT_MS }),
@@ -45,7 +40,6 @@ export function registerShutdown(name: string, cleanup: Cleanup): void {
   process.on('SIGINT', handler);
 }
 
-/** Logging during shutdown must never abort it (stdout may already be closed). */
 function safeLog(write: () => void): void {
   try {
     write();

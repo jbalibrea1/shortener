@@ -44,7 +44,7 @@ describe('links flow (Postgres + Redis)', () => {
   test('anonymous create -> 302 redirect', async () => {
     const created = await json('POST', '/api/links', { url: 'https://example.com/it-anon' });
     expect(created.status).toBe(201);
-    const { code } = (await created.json()) as { code: string };
+    const { code }: { code: string } = await created.json();
 
     const res = await app.handle(new Request(`${BASE}/${code}`, { redirect: 'manual' }));
     expect(res.status).toBe(302);
@@ -63,7 +63,7 @@ describe('links flow (Postgres + Redis)', () => {
       { cookie },
     );
     expect(created.status).toBe(201);
-    const { code } = (await created.json()) as { code: string };
+    const { code }: { code: string } = await created.json();
 
     // Warm the cache, then delete.
     expect((await app.handle(new Request(`${BASE}/${code}`))).status).toBe(302);

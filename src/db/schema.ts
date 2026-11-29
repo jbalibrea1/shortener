@@ -19,10 +19,7 @@ import { LINK_DIMENSIONS } from '../domains/analytics/dimensions.shared';
 
 const timestamptz = () => timestamp({ withTimezone: true });
 
-// ---------------------------------------------------------------------------------------------
-// Better Auth (core tables + admin plugin fields). Shape matches `@better-auth/cli generate`
-// for provider 'pg'; timestamps use timestamptz.
-// ---------------------------------------------------------------------------------------------
+// Better Auth tables: shape matches `@better-auth/cli generate` for 'pg', but with timestamptz.
 
 export const user = pgTable('user', {
   id: text().primaryKey(),
@@ -102,10 +99,6 @@ export const verification = pgTable(
   },
   (table) => [index('verification_identifier_idx').on(table.identifier)],
 );
-
-// ---------------------------------------------------------------------------------------------
-// Links and analytics
-// ---------------------------------------------------------------------------------------------
 
 export const links = pgTable(
   'links',

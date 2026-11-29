@@ -1,10 +1,6 @@
 import { isPoisonError } from '@/domains/analytics/ingest';
 import { MetadataHttpError, type PageMetadata, UnsafeTargetError } from '@/domains/links/metadata';
 
-// ---------------------------------------------------------------------------------------------
-// Keys and limits
-// ---------------------------------------------------------------------------------------------
-
 /** Stream of pending scrape jobs (fields `link_id`, `url`, `attempt`), consumed by METADATA_GROUP. */
 export const METADATA_STREAM = 'metadata';
 export const METADATA_GROUP = 'workers';
@@ -27,10 +23,6 @@ const RETRY_JITTER = 0.2;
 const MAX_URL_LENGTH = 4096;
 const MAX_ERROR_LENGTH = 300;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// ---------------------------------------------------------------------------------------------
-// Encoding
-// ---------------------------------------------------------------------------------------------
 
 export interface MetadataJob {
   linkId: string;
@@ -57,7 +49,6 @@ function parseAttempt(raw: unknown): number | null {
     : null;
 }
 
-/** Flat field/value list for XADD. */
 export function toMetadataFields(job: MetadataJob): string[] {
   return ['link_id', job.linkId, 'url', job.url, 'attempt', String(job.attempt)];
 }
@@ -76,10 +67,8 @@ export function fromMetadataFields(fields: readonly unknown[]): MetadataJob | nu
   return { linkId, url, attempt };
 }
 
-/**
- * Member of the delayed ZSET. JSON with the stream field names so the promotion script can XADD
- * it as is; identical retries collapse into one member, which is harmless.
- */
+// Stream field names so the promotion script can XADD it as is; identical retries collapse into
+// one ZSET member, which is harmless.
 export function encodeDelayedJob(job: MetadataJob): string {
   return JSON.stringify({ link_id: job.linkId, url: job.url, attempt: String(job.attempt) });
 }
@@ -98,11 +87,6 @@ export function decodeLegacyJob(raw: string): MetadataJob | null {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Retry policy
-// ---------------------------------------------------------------------------------------------
-
-/** Error codes for which retrying the same URL cannot help (bad URL, name does not exist, TLS). */
 const PERMANENT_ERROR_CODES = new Set(['ENOTFOUND', 'ERR_INVALID_URL']);
 const PERMANENT_ERROR_CODE_PATTERN = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS/;
 
@@ -110,11 +94,8 @@ function errorCode(err: Error): string {
   return 'code' in err && typeof err.code === 'string' ? err.code : '';
 }
 
-/**
- * True for failures worth retrying: timeouts, network/DNS errors, 408/429/5xx. Blocked targets
- * (SSRF guard), other 4xx, invalid URLs and certificate errors are permanent. Unknown errors are
- * retried: MAX_METADATA_ATTEMPTS bounds the cost of a wrong guess.
- */
+// Permanent: SSRF guard, other 4xx, invalid URLs, TLS errors. Unknown errors are retried, since
+// MAX_METADATA_ATTEMPTS bounds the cost of a wrong guess.
 export function isTransientMetadataError(err: unknown): boolean {
   if (err instanceof UnsafeTargetError) return false;
   if (err instanceof MetadataHttpError) {
@@ -128,11 +109,8 @@ export function isTransientMetadataError(err: unknown): boolean {
   return true;
 }
 
-/**
- * Delay before attempt `failedAttempt + 1`: 15 s, 1 min, 4 min, 16 min (x4, capped at 1 h), with
- * +-20 % jitter so jobs that failed together do not retry together. A `Retry-After` from a
- * 429/503 is honoured when it is longer, within the same cap.
- */
+// 15 s, 1 min, 4 min, 16 min (capped at 1 h); jitter keeps jobs that failed together from
+// retrying together. A longer `Retry-After` wins, within the same cap.
 export function retryDelayMs(failedAttempt: number, err: unknown, random: () => number): number {
   const base = Math.min(RETRY_BASE_MS * RETRY_FACTOR ** (failedAttempt - 1), RETRY_MAX_MS);
   const jittered = base * (1 - RETRY_JITTER + 2 * RETRY_JITTER * random());
@@ -143,7 +121,6 @@ export function retryDelayMs(failedAttempt: number, err: unknown, random: () => 
   return Math.round(Math.min(Math.max(jittered, retryAfterMs), RETRY_MAX_MS));
 }
 
-/** Short, log/Redis-safe description of a failure. */
 export function summarizeError(err: unknown): string {
   if (!(err instanceof Error)) return 'unknown error';
   const code = errorCode(err);
@@ -151,17 +128,10 @@ export function summarizeError(err: unknown): string {
   return summary.slice(0, MAX_ERROR_LENGTH);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Idempotent update
-// ---------------------------------------------------------------------------------------------
-
 export type MetadataPatch = Partial<Record<keyof PageMetadata, string>>;
 
-/**
- * Only the fields that were found: a scrape that misses the title never erases one stored by an
- * earlier run, so applying a job twice (redelivery, backfill) is harmless. NUL is stripped because
- * Postgres text cannot hold it.
- */
+// Only found fields, so a later scrape never erases a stored title and redelivery is harmless.
+// NUL is stripped because Postgres text cannot hold it.
 export function metadataPatch(metadata: PageMetadata): MetadataPatch {
   const patch: MetadataPatch = {};
   for (const key of ['title', 'description', 'image'] as const) {
@@ -171,10 +141,6 @@ export function metadataPatch(metadata: PageMetadata): MetadataPatch {
   return patch;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Processing
-// ---------------------------------------------------------------------------------------------
-
 export interface MetadataJobDeps {
   linkExists(linkId: string): Promise<boolean>;
   /** Scrape with the job's own time budget. Null: the page has no usable metadata. */
@@ -182,7 +148,7 @@ export interface MetadataJobDeps {
   /** Applies a non-empty patch; false when the link no longer exists. */
   saveMetadata(linkId: string, patch: MetadataPatch): Promise<boolean>;
   now(): number;
-  random(): number;
+  random: () => number;
 }
 
 export type MetadataOutcome =
@@ -203,11 +169,8 @@ function failureOutcome(job: MetadataJob, err: unknown, deps: MetadataJobDeps): 
   };
 }
 
-/**
- * Runs one attempt and says what to do with the entry; the caller acks it accordingly. Database
- * errors other than bad data are rethrown: the entry stays pending and is claimed again later, so
- * an outage never burns attempts.
- */
+// DB errors other than bad data are rethrown: the entry stays pending and is reclaimed later, so
+// an outage never burns attempts.
 export async function processMetadataJob(
   job: MetadataJob,
   deps: MetadataJobDeps,
@@ -223,7 +186,7 @@ export async function processMetadataJob(
   }
 
   const patch = metadata ? metadataPatch(metadata) : {};
-  const fields = Object.keys(patch) as (keyof PageMetadata)[];
+  const fields = Object.keys(patch).filter((key): key is keyof PageMetadata => key in patch);
   if (fields.length === 0) return { kind: 'skipped', reason: 'no-metadata' };
 
   try {
@@ -235,12 +198,7 @@ export async function processMetadataJob(
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Legacy list migration
-// ---------------------------------------------------------------------------------------------
-
 export interface LegacyDrainDeps {
-  /** Pops the oldest raw item of the old list, null when it is empty. */
   pop(): Promise<string | null>;
   enqueue(job: MetadataJob): Promise<void>;
   /** Puts an item back (oldest end) when enqueueing it failed. */
@@ -252,10 +210,8 @@ export interface LegacyDrainResult {
   invalid: number;
 }
 
-/**
- * Moves every job of the old list into the stream, once per worker start. An enqueue failure
- * restores the item and rethrows, so a Redis hiccup loses nothing and the next start resumes.
- */
+// An enqueue failure restores the item and rethrows, so a Redis hiccup loses nothing and the
+// next worker start resumes.
 export async function drainLegacyQueue(
   deps: LegacyDrainDeps,
   maxItems = 100_000,

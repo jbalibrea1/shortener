@@ -6,10 +6,7 @@ export interface GeoInfo {
   city: string | null;
 }
 
-/**
- * Offline geo-IP (bundled MaxMind GeoLite data, loaded in memory on first import, so only the
- * worker imports this). Never calls an external service.
- */
+// Offline GeoLite data, loaded in memory on first import: only the worker imports this.
 export function lookupGeo(ip: string | null): GeoInfo {
   if (!ip) return { country: null, city: null };
   const result = lookup(ip);

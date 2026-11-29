@@ -5,11 +5,8 @@ import { MAX_URL_LENGTH, type UrlCheck } from '@/domains/links/url-rules.shared'
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 
-/**
- * True for addresses reachable on the public internet. Everything ipaddr.js does not classify
- * as plain `unicast` (private, loopback, link-local incl. 169.254.169.254, CGNAT, unique-local,
- * multicast, reserved, documentation...) is rejected. IPv4-mapped IPv6 is checked as IPv4.
- */
+// Anything ipaddr.js does not classify as plain `unicast` (private, loopback, link-local incl.
+// 169.254.169.254, CGNAT, multicast, reserved...) is rejected.
 export function isPublicIp(address: string): boolean {
   const raw = address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address;
   if (!ipaddr.isValid(raw)) return false;
@@ -17,7 +14,6 @@ export function isPublicIp(address: string): boolean {
   return ipaddr.process(raw).range() === 'unicast';
 }
 
-/** True if `hostname` is an IPv4/IPv6 literal (brackets allowed) rather than a DNS name. */
 export function isIpLiteral(hostname: string): boolean {
   const raw = hostname.startsWith('[') ? hostname.slice(1, -1) : hostname;
   return ipaddr.isValid(raw);
@@ -37,10 +33,7 @@ export interface UrlSafetyOptions {
   blockedHosts: readonly string[];
 }
 
-/**
- * Validates and normalizes a destination URL. Pure and synchronous: DNS-based checks happen
- * later, when (and only when) the server itself fetches the URL (see metadata.ts).
- */
+// Pure and synchronous: DNS-based checks happen only when the server fetches the URL (metadata.ts).
 export function checkDestinationUrl(input: string, options: UrlSafetyOptions): UrlCheck {
   const trimmed = input.trim();
   if (trimmed.length > MAX_URL_LENGTH) return { ok: false, reason: 'too_long' };

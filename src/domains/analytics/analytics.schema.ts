@@ -57,7 +57,6 @@ const AnalyticsSummaryFields = {
 
 export const OverviewResponse = t.Object({
   ...AnalyticsSummaryFields,
-  /** Number of links the user owns. */
   links: t.Number(),
 });
 

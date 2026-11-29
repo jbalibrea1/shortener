@@ -4,10 +4,8 @@ import { cn } from '@/lib/utils';
 
 type TitleFields = { title: string | null; createdAt: string };
 
-/**
- * True while the link has no title yet but the worker may still provide it. Re-renders once when
- * the wait window ends: polling stops returning new data by then, so nothing else would.
- */
+// Re-renders once when the wait window ends: polling stops returning new data by then, so
+// nothing else would.
 export function useAwaitingMetadata(link: TitleFields): boolean {
   const [now, setNow] = useState(() => Date.now());
   const awaiting = isAwaitingMetadata(link, now);

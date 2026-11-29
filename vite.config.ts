@@ -25,8 +25,11 @@ export default defineConfig({
   },
   lint: {
     plugins: ['react', 'typescript', 'oxc'],
+    ignorePatterns: ['src/components/ui/**'],
     options: { typeAware: true, typeCheck: true },
     rules: { 'react/rules-of-hooks': 'error' },
+    // Bun's `expect(...).rejects` is typed as void, but it must still be awaited.
+    overrides: [{ files: ['tests/**'], rules: { 'typescript/await-thenable': 'off' } }],
   },
   plugins: [
     // Must run before the React plugin so route files are code-split first.

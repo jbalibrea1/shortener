@@ -10,11 +10,8 @@ type LinkQrCodeProps = {
   size?: number;
 };
 
-/**
- * Heavy (QR encoder + canvas renderer): always load it through `LazyLinkQrCode` so it lands in
- * its own chunk. Colors are fixed black on white on purpose: scanners need maximum contrast,
- * regardless of the app theme.
- */
+// Heavy: always load it through `LazyLinkQrCode` so it gets its own chunk. Fixed black on white
+// regardless of theme, because scanners need maximum contrast.
 export default function LinkQrCode({ value, code, size = 200 }: LinkQrCodeProps) {
   const options: QRRenderOptions = {
     value,

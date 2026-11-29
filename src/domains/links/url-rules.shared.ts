@@ -1,8 +1,5 @@
-/**
- * URL rules shared by server and client. No dependencies on purpose: the client imports
- * MAX_URL_LENGTH and UrlRejection from here without pulling ipaddr.js into the bundle. The checks
- * themselves are server-only (url-safety.ts).
- */
+// No dependencies on purpose, so the client can import these without pulling in ipaddr.js.
+// The checks themselves are server-only (url-safety.ts).
 export const MAX_URL_LENGTH = 2048;
 
 export const URL_REJECTIONS = [

@@ -8,24 +8,17 @@ function stringCode(err: object): string | undefined {
   return typeof code === 'string' || typeof code === 'number' ? String(code) : undefined;
 }
 
-/**
- * Drizzle wraps driver errors in DrizzleQueryError, whose message (and so its stack) embeds the
- * SQL and its bound parameters: emails, IPs, password hashes... Recognized by shape so it also
- * covers other wrappers that carry `query` + `params`.
- */
+// DrizzleQueryError's message and stack embed SQL params (emails, hashes); matched by shape.
 function isQueryError(err: Error): boolean {
   return 'query' in err && 'params' in err;
 }
 
-/** SQLSTATE of Bun's PostgresError (its `code` is Bun's own ERR_POSTGRES_* code). */
+// Bun's PostgresError keeps SQLSTATE in `errno`; its `code` is ERR_POSTGRES_*.
 function sqlState(err: Error): string | undefined {
   return 'errno' in err && typeof err.errno === 'string' ? err.errno : undefined;
 }
 
-/**
- * Log-safe view of an error. Query errors keep only name, code and the driver's message (from
- * `cause`): never SQL text, parameters nor `detail` (Postgres puts row values there).
- */
+/** Log-safe: query errors never expose SQL, params nor `detail` (Postgres puts row values there). */
 export function serializeError(err: unknown, depth = 0): unknown {
   if (!(err instanceof Error)) return err;
 

@@ -1,12 +1,5 @@
-/**
- * Development seed: `bun run db:seed [--reset-clicks] [--force]`.
- * WRITES TO THE DATABASE in DATABASE_URL (migrations must be applied). Meant to be run by a
- * developer on a local database, never automatically and never in production.
- *
- * Idempotent: existing users and link codes are skipped, and clicks are only generated for seeded
- * links that have none. `--reset-clicks` first deletes the clicks and rollups of the seeded links
- * (only those) and generates them again. Passwords: SEED_PASSWORD / SEED_ADMIN_PASSWORD.
- */
+// Dev seed. WRITES TO THE DATABASE in DATABASE_URL: local databases only, never automatic or prod.
+// Idempotent: existing users/codes are skipped; clicks only go to seeded links that have none.
 
 import {
   DEFAULT_SEED_ADMIN_PASSWORD,

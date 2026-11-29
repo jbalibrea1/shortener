@@ -6,16 +6,12 @@ import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 
 export interface SpaOptions {
-  /** Directory of the Vite build (index.html + assets). */
   distDir: string;
   /** Only production serves the SPA: in dev Vite does, and dist/ may be missing or stale. */
   production: boolean;
 }
 
-/**
- * Production static assets from `distDir` plus the SPA shell. Built by a factory so tests can
- * serve a fixture directory; the app uses the `spa` / `spaIndexResponse` instances below.
- */
+// A factory so tests can serve a fixture directory.
 export async function createSpa({ distDir, production }: SpaOptions) {
   const indexPath = join(distDir, 'index.html');
   // Never let the server crash over a missing build.
@@ -35,11 +31,7 @@ export async function createSpa({ distDir, production }: SpaOptions) {
       })
     : new Elysia();
 
-  /**
-   * The SPA shell with the given status (200 for client routes, 404 for unknown short codes so
-   * the client renders its not-found page while crawlers see a real 404). Plain-text 404 when the
-   * SPA is not served (dev: Vite serves the client).
-   */
+  // 404 for unknown short codes: the client renders not-found while crawlers see a real 404.
   function indexResponse(statusCode: 200 | 404 = 200): Response {
     if (!enabled) {
       return new Response('Not Found', {
@@ -60,11 +52,7 @@ export async function createSpa({ distDir, production }: SpaOptions) {
     return indexResponse(200);
   };
 
-  /**
-   * Static assets plus SPA fallback to index.html for multi-segment client routes.
-   * Single-segment paths are owned by the /:code redirect, which hands non-code paths (e.g.
-   * /login) back via indexResponse. Must be mounted last.
-   */
+  // Must be mounted last. Single-segment paths belong to /:code, which falls back to indexResponse.
   const plugin = new Elysia({ name: 'infra.spa', seed: distDir })
     .use(assets)
     .get('/', serveIndex, { detail: { hide: true } })

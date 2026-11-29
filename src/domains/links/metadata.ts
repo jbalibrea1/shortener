@@ -54,10 +54,7 @@ const defaultResolveHost: ResolveHost = async (hostname) => {
   return records.map((record) => record.address);
 };
 
-/**
- * Throws UnsafeTargetError unless every address `url` resolves to is public; returns the address
- * to connect to (the one that was checked).
- */
+// Every resolved address must be public; returns the checked one, which is the one to connect to.
 async function assertPublicTarget(url: URL, resolveHost: ResolveHost): Promise<string> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new UnsafeTargetError(`Protocol not allowed: ${url.protocol}`);
@@ -82,12 +79,8 @@ export interface PinnedRequest {
   serverName: string | null;
 }
 
-/**
- * DNS rebinding defence: connect to the address that passed the check instead of letting fetch()
- * resolve the name again (a second lookup could return 127.0.0.1). The original name still
- * travels as the Host header and, for https, as SNI plus the name the certificate is verified
- * against (Bun's `tls.serverName`), so virtual hosts and TLS validation keep working.
- */
+// DNS rebinding defence: connect to the checked address instead of letting fetch() resolve again.
+// The name still travels as Host and, for https, as SNI/cert name, so vhosts and TLS keep working.
 export function pinRequest(url: URL, address: string): PinnedRequest {
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   if (isIpLiteral(hostname)) return { url, host: null, serverName: null };
@@ -122,16 +115,8 @@ async function readCapped(body: ReadableStream<Uint8Array>, maxBytes: number): P
   return html + decoder.decode();
 }
 
-/**
- * Fetches `rawUrl` and extracts preview metadata, defending against SSRF: every hop is resolved
- * and rejected if any address is private/loopback/link-local/metadata, redirects are followed
- * manually (max 3), the whole exchange has a 5 s budget and only text/html up to 1 MB is read.
- * Returns null when the page has nothing to offer (non-HTML, oversized, too many redirects) and
- * throws MetadataHttpError on a non-2xx status, so callers can tell a 503 from a 404.
- *
- * The connection is pinned to the checked address (pinRequest), so a DNS answer that changes
- * between the check and the connect (rebinding) cannot redirect it to an internal host.
- */
+// SSRF: every hop is validated and pinned, redirects are followed manually and only capped
+// text/html is read. Non-2xx throws MetadataHttpError so callers can tell a 503 from a 404.
 export async function fetchPageMetadata(
   rawUrl: string,
   options: FetchMetadataOptions = {},
@@ -187,10 +172,6 @@ export async function fetchPageMetadata(
 
   return null;
 }
-
-// ---------------------------------------------------------------------------------------------
-// HTML parsing (pure)
-// ---------------------------------------------------------------------------------------------
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',

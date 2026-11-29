@@ -1,9 +1,5 @@
-/**
- * Bootstrap the first admin: `bun run admin:promote <email>`.
- * WRITES TO THE DATABASE in DATABASE_URL. Meant to be run by an operator, never automatically.
- * ADMIN_EMAILS cannot do this today because it only applies to verified emails and email
- * verification is not implemented.
- */
+// Bootstraps the first admin. WRITES TO THE DATABASE in DATABASE_URL: operator-only.
+// ADMIN_EMAILS can't do this yet: it only applies to verified emails, and verification is missing.
 import { sql } from 'drizzle-orm';
 import { closeDb, db } from '@/db';
 import { user } from '@/db/schema';

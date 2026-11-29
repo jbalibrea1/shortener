@@ -1,12 +1,4 @@
-/**
- * Preloaded for every `bun test` run (bunfig.toml). Tests never use the DATABASE_URL/REDIS_URL of
- * a developer's .env (which Bun loads automatically):
- * - unit tests (default): connection strings point at a closed local port, so anything that
- *   tries to reach Postgres/Redis fails fast instead of writing data. Both clients connect
- *   lazily, so importing the app opens no connections.
- * - integration tests (`bun run test:integration`): they write test data, so the target must be
- *   given explicitly with INTEGRATION_DATABASE_URL / INTEGRATION_REDIS_URL.
- */
+// Preloaded by bunfig.toml so tests never use the DATABASE_URL/REDIS_URL from a developer's .env.
 const suite = process.env.SHORTENER_TEST_SUITE ?? 'unit';
 
 process.env.NODE_ENV = 'test';
@@ -22,9 +14,11 @@ if (suite === 'integration') {
   if (!databaseUrl || !redisUrl) {
     throw new Error('Integration tests need INTEGRATION_DATABASE_URL and INTEGRATION_REDIS_URL');
   }
+  // Integration tests write data, so the target must be given explicitly.
   process.env.DATABASE_URL = databaseUrl;
   process.env.REDIS_URL = redisUrl;
 } else {
+  // Closed port: anything reaching Postgres/Redis fails fast (both clients connect lazily).
   process.env.DATABASE_URL = 'postgres://test:test@127.0.0.1:1/test';
   process.env.REDIS_URL = 'redis://127.0.0.1:1';
 }

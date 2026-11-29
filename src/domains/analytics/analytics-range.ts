@@ -1,10 +1,7 @@
 import type { AnalyticsRange } from '@/domains/analytics/analytics.schema';
 
-/**
- * Selectable ranges as numbers: that is how they live in the URL (`?days=30`). The API takes
- * them as string literals (AnalyticsRange); TanStack Router would serialize a numeric-looking
- * string as `?days=%2230%22`, so the conversion happens only when calling the API.
- */
+// Numbers in the URL: TanStack Router would serialize a numeric string as `?days=%2230%22`, so
+// the conversion to the API's string literals happens only when calling the API.
 export const RANGE_DAYS = [7, 30, 90] as const;
 export type RangeDays = (typeof RANGE_DAYS)[number];
 export const DEFAULT_RANGE_DAYS: RangeDays = 30;
@@ -28,7 +25,6 @@ export interface RangeSearch {
   days?: RangeDays;
 }
 
-/** `validateSearch` for analytics pages: unknown or missing values fall back to the default. */
 export function validateRangeSearch(search: Record<string, unknown>): RangeSearch {
   const days = typeof search.days === 'string' ? Number(search.days) : search.days;
   return isRangeDays(days) ? { days } : {};
