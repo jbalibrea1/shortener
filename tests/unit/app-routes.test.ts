@@ -91,7 +91,7 @@ describe('error shape', () => {
   test('schema violations are 400 VALIDATION with details and no echoed values', async () => {
     const res = await postLink(JSON.stringify({ url: 42, secret: 'hunter2' }), { origin: BASE });
     expect(res.status).toBe(400);
-    const body = await res.json();
+    const body: unknown = await res.json();
     expect(body).toMatchObject({ error: 'Invalid request', code: 'VALIDATION' });
     expect(JSON.stringify(body)).not.toContain('hunter2');
   });

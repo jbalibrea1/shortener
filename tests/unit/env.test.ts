@@ -80,15 +80,14 @@ describe('parseEnv', () => {
   test('lists every missing required key without leaking values', () => {
     const issues = issuesOf({ BETTER_AUTH_SECRET: 'short-secret-value' });
     const keys = issues.map((issue) => issue.split(':')[0]);
-    expect(keys).toEqual(
-      expect.arrayContaining([
-        'DATABASE_URL',
-        'REDIS_URL',
-        'BETTER_AUTH_SECRET',
-        'BETTER_AUTH_URL',
-        'PUBLIC_BASE_URL',
-      ]),
-    );
+    for (const key of [
+      'DATABASE_URL',
+      'REDIS_URL',
+      'BETTER_AUTH_SECRET',
+      'BETTER_AUTH_URL',
+      'PUBLIC_BASE_URL',
+    ])
+      expect(keys).toContain(key);
     expect(issues.join('\n')).not.toContain('short-secret-value');
   });
 });

@@ -158,7 +158,7 @@ export function parseStreamEntries(reply: unknown, stream: string): StreamEntry[
 
   let entries: unknown;
   if (Array.isArray(reply)) {
-    const match = reply.find((item) => Array.isArray(item) && item[0] === stream);
+    const match: unknown = reply.find((item) => Array.isArray(item) && item[0] === stream);
     entries = Array.isArray(match) ? match[1] : undefined;
   } else if (typeof reply === 'object') {
     entries = new Map(Object.entries(reply)).get(stream);

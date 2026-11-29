@@ -1,0 +1,6 @@
+{
+  "src/components/ui/sidebar.tsx": 2,
+  "src/domains/links/link-title.tsx": 1,
+  "src/hooks/use-copy-to-clipboard.ts": 1,
+  "src/hooks/use-debounced-value.ts": 1
+}

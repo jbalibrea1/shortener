@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { Value } from '@sinclair/typebox/value';
+import { t } from 'elysia';
 import { app } from '@/app';
 import { closeDb } from '@/db';
 import { closeRedis, connectRedis } from '@/lib/redis';
@@ -40,11 +42,13 @@ async function signUp(): Promise<string> {
   return cookie;
 }
 
+const CreatedBody = t.Object({ code: t.String() });
+
 describe('links flow (Postgres + Redis)', () => {
   test('anonymous create -> 302 redirect', async () => {
     const created = await json('POST', '/api/links', { url: 'https://example.com/it-anon' });
     expect(created.status).toBe(201);
-    const { code }: { code: string } = await created.json();
+    const { code } = Value.Parse(CreatedBody, await created.json());
 
     const res = await app.handle(new Request(`${BASE}/${code}`, { redirect: 'manual' }));
     expect(res.status).toBe(302);
@@ -63,7 +67,7 @@ describe('links flow (Postgres + Redis)', () => {
       { cookie },
     );
     expect(created.status).toBe(201);
-    const { code }: { code: string } = await created.json();
+    const { code } = Value.Parse(CreatedBody, await created.json());
 
     // Warm the cache, then delete.
     expect((await app.handle(new Request(`${BASE}/${code}`))).status).toBe(302);

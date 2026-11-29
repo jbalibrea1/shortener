@@ -25,9 +25,19 @@ export default defineConfig({
   },
   lint: {
     plugins: ['react', 'typescript', 'oxc'],
-    ignorePatterns: ['src/components/ui/**'],
+    ignorePatterns: ['src/components/ui/**', 'src/routeTree.gen.ts'],
     options: { typeAware: true, typeCheck: true },
-    rules: { 'react/rules-of-hooks': 'error' },
+    rules: {
+      'react/rules-of-hooks': 'error',
+      'typescript/no-explicit-any': 'error',
+      'typescript/no-non-null-assertion': 'error',
+      'typescript/ban-ts-comment': 'error',
+      'typescript/no-unsafe-argument': 'error',
+      'typescript/no-unsafe-assignment': 'error',
+      'typescript/no-unsafe-call': 'error',
+      'typescript/no-unsafe-member-access': 'error',
+      'typescript/no-unsafe-return': 'error',
+    },
     // Bun's `expect(...).rejects` is typed as void, but it must still be awaited.
     overrides: [{ files: ['tests/**'], rules: { 'typescript/await-thenable': 'off' } }],
   },

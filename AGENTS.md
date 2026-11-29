@@ -62,13 +62,13 @@ docker-compose.dev.yml # Dev dependencies only (Postgres + Redis)
 
 Each directory in `src/domains/` owns all code for that domain (business logic, schemas, UI components and API handlers):
 
-| Suffix         | Meaning                            | Example              |
-| -------------- | ---------------------------------- | -------------------- |
-| `*.shared.ts`  | Imported by both server and client | `link-url.shared.ts` |
-| `*.schema.ts`  | Validation schemas & types         | `links.schema.ts`    |
-| `*.api.ts`     | Server-only API logic              | `links.api.ts`       |
-| `*.tsx`        | React components (client-only)     | `links-table.tsx`    |
-| `*.ts` (plain) | Domain-internal logic              | `link-code.ts`       |
+| Suffix         | Meaning                            | Example               |
+| -------------- | ---------------------------------- | --------------------- |
+| `*.shared.ts`  | Imported by both server and client | `url-rules.shared.ts` |
+| `*.schema.ts`  | Validation schemas & types         | `links.schema.ts`     |
+| `*.api.ts`     | Server-only API logic              | `links.api.ts`        |
+| `*.tsx`        | React components (client-only)     | `links-table.tsx`     |
+| `*.ts` (plain) | Domain-internal logic              | `link-code.ts`        |
 
 `src/api/` contains **only route wiring**: endpoint files that import from `src/domains/`. Keep business logic and schemas out of route files.
 
@@ -89,6 +89,8 @@ bun run worker                 # worker alone, no watch (prod-like; don't run it
 # Quality (run after every coding task)
 bun run lint && bun run format
 bun run typecheck
+bun run check:push-gates       # Everything the pre-push hook runs (also: bun run hooks:install, once per clone)
+bun run check:use-effect --update  # Accept a justified new useEffect in the baseline
 
 # Build / production
 bun run build                  # vite build -> dist/

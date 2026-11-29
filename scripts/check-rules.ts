@@ -8,6 +8,8 @@ const KEBAB_FILE = /^_{0,2}[$a-z0-9]+(?:[.-][a-z0-9]+)*\.(?:ts|tsx)$/;
 // Eden needs `export type { App }` from the server entry point.
 const REEXPORT_ALLOWED = ['src/server.ts'];
 const SUPPRESSION = /@ts-(?:ignore|expect-error|nocheck)/;
+const LINT_EXCEPTION =
+  /(?:oxlint|eslint)-disable[^\n]*(?:typescript\/|no-explicit-any|no-non-null|ban-ts-comment|no-unsafe)/;
 
 const findings: string[] = [];
 const files = repoFiles().filter((file) => /\.tsx?$/.test(file) && !isIgnored(file));
@@ -16,6 +18,7 @@ for (const file of files) {
   if (!KEBAB_FILE.test(basename(file))) findings.push(`${file}: use kebab-case filenames`);
   const text = readFileSync(file, 'utf8');
   if (SUPPRESSION.test(text)) findings.push(`${file}: ts suppression comment`);
+  if (LINT_EXCEPTION.test(text)) findings.push(`${file}: lint exception for a type-safety rule`);
 
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const report = (node: ts.Node, message: string) => {

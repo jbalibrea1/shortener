@@ -2,12 +2,18 @@ import { spawn } from 'node:child_process';
 
 const GATES = [
   'check',
+  'lint',
   'typecheck',
   'test:unit',
   'check:rules',
   'check:comment-length',
   'check:comment-density',
   'check:vite-config',
+  'check:migrations',
+  'check:route-response',
+  'check:validate-search',
+  'check:use-effect',
+  'check:doc-references',
 ];
 
 function runGate(name: string): Promise<boolean> {

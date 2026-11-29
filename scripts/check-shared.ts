@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { relative } from 'node:path';
+import ts from 'typescript-js';
 
 // Generated or vendored code that the style gates must not judge.
 export const IGNORED_PATHS = ['src/routeTree.gen.ts', 'src/components/ui/', 'src/db/drizzle/'];
@@ -49,4 +50,20 @@ export function changedFiles({ match = /\.(ts|tsx)$/ }: { match?: RegExp } = {})
     }
   }
   return [...files].filter((file) => !isIgnored(file));
+}
+
+export function parseSource(file: string): ts.SourceFile {
+  return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+}
+
+export function lineOf(node: ts.Node): number {
+  return node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
+}
+
+export function reportAndExit(name: string, findings: string[], summary: string): void {
+  if (findings.length) {
+    console.error(findings.join('\n'));
+    console.error(`\n${name} ✗ — ${findings.length} finding(s)`);
+    process.exitCode = 1;
+  } else console.log(`${name} ✓ — ${summary}`);
 }
