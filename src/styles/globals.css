@@ -144,6 +144,55 @@
   }
 }
 
+/* Hero short code (FlipCode): letters blur in with a stagger, the hold ends the cycle, the old
+   code blurs out up-right. Reduced motion drops every animation, so the code stays put. */
+@keyframes flip-code-letter-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(0.25em);
+  }
+}
+
+@keyframes flip-code-out {
+  to {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translate(0.75ch, -0.4em) scale(1.4);
+  }
+}
+
+@keyframes flip-code-hold {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+
+@layer components {
+  .flip-code-letter {
+    animation: flip-code-letter-in 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--i, 0) * 45ms);
+  }
+  .flip-code-hold {
+    animation: flip-code-hold 2000ms linear;
+  }
+  .flip-code-out {
+    pointer-events: none;
+    transform-origin: left center;
+    animation: flip-code-out 450ms ease-in forwards;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .flip-code-letter,
+    .flip-code-hold {
+      animation: none;
+    }
+    .flip-code-out {
+      display: none;
+    }
+  }
+}
+
 /* The only decorative touch: a faint gold halo behind the landing hero. */
 @utility bg-hero-glow {
   background-image: radial-gradient(

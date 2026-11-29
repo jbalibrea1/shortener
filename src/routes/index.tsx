@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowRightIcon, BarChart3Icon, QrCodeIcon, ShieldCheckIcon, ZapIcon } from 'lucide-react';
 import { useState } from 'react';
+import { FlipCode } from '@/components/shared/flip-code';
 import { SiteFooter } from '@/components/shared/site-footer';
 import { SiteHeader } from '@/components/shared/site-header';
 import { Button } from '@/components/ui/button';
@@ -54,6 +55,7 @@ function LandingPage() {
               </p>
               <h1 className="max-w-2xl text-4xl font-semibold tracking-tighter text-balance sm:text-6xl">
                 Acorta y analiza tus enlaces
+                <FlipCode className="mt-1 block sm:mt-2" />
               </h1>
               <p className="mx-auto max-w-lg text-base text-muted-foreground text-pretty sm:text-lg">
                 Pega una URL larga y obtén un enlace corto con QR y estadísticas de cada clic.
