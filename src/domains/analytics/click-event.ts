@@ -1,8 +1,8 @@
 /** Redis stream the redirect publishes to and the worker consumes. */
 export const CLICKS_STREAM = 'clicks';
 export const CLICKS_GROUP = 'workers';
-/** Approximate cap (XADD MAXLEN ~) so a stalled worker cannot exhaust Redis memory. */
-export const CLICKS_STREAM_MAX_LEN = 1_000_000;
+/** Safety cap (XADD MAXLEN ~) for a stalled worker; the worker trims consumed entries itself. */
+export const CLICKS_STREAM_MAX_LEN = 100_000;
 
 /** Raw click as published by the redirect. Everything else is derived later by the worker. */
 export interface ClickEvent {

@@ -1,23 +1,22 @@
-# Production stack: app + worker + Postgres + Redis + daily Postgres backups.
+# Production stack: app (`shortener-app`) + worker + Postgres + Redis + daily backups, behind
+# Traefik. Deploys are done by .github/workflows/deploy.yml (README.md, "Deploy to the VPS"):
 #
-#   docker compose up -d --build                                 # start / update
-#   docker compose --profile migrate run --rm --build migrate    # apply migrations (operator-run)
+#   docker compose up -d                                         # (re)start the deployed release
+#   SHORTENER_MIGRATE_IMAGE=ghcr.io/jbalibrea1/shortener-migrate:<sha> \
+#     docker compose --profile migrate run --rm migrate          # apply migrations (operator-run)
 #
-# `migrate` only exists under its profile, so `build` / `up --build` never rebuild it: it has
-# `pull_policy: build` (and the command above passes --build) so a run always uses the current
-# SQL in src/db/drizzle instead of an image left over from a previous release.
+# App and worker default to the local `:deployed` tags, which the workflow moves to the release
+# it has just brought up healthy, so a manual `up` runs exactly that release. There are no
+# `build:` sections: nothing is built on the server (docker-compose.build.yml does it locally).
 #
 # Configuration comes from `.env` next to this file (see .env.example and README.md): it is both
 # the app's env_file and the source of the ${...} values below. Postgres and Redis are only on
-# the internal `backend` network and publish no ports. The app binds to 127.0.0.1 by default so
-# a reverse proxy on the host (Nginx Proxy Manager, Caddy...) or Traefik can front it.
+# the internal `backend` network and publish no ports. The app publishes no port either: Traefik
+# reaches it on the external `web` network.
 name: shortener
 
 x-app: &app
-  build:
-    context: .
-    target: runner
-  image: ${SHORTENER_IMAGE:-shortener:latest}
+  image: ${SHORTENER_IMAGE:-ghcr.io/jbalibrea1/shortener:deployed}
   restart: unless-stopped
   env_file: ${APP_ENV_FILE:-.env}
   environment:
@@ -31,31 +30,44 @@ x-app: &app
       condition: service_healthy
     redis:
       condition: service_healthy
-  networks:
-    - backend
-    # Outbound internet (link metadata) and the published port.
-    - egress
 
 services:
-  app:
+  # Not `app`: the service name is a DNS alias on the shared `web` network, where other projects'
+  # `app` services live too.
+  shortener-app:
     <<: *app
-    ports:
-      - ${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000
-    # Traefik (configured later): join the proxy's external network and add labels, e.g.
-    # networks: [backend, egress, web]
-    # labels:
-    #   - traefik.enable=true
-    #   - traefik.docker.network=web
-    #   - traefik.http.routers.shortener.rule=Host(`sho.rt`)
-    #   - traefik.http.routers.shortener.entrypoints=websecure
-    #   - traefik.http.routers.shortener.tls.certresolver=letsencrypt
-    #   - traefik.http.services.shortener.loadbalancer.server.port=3000
-    # and set TRUSTED_PROXIES to Traefik's address on `web` (pin it with ipv4_address in
-    # Traefik's compose) or to the `web` subnet (docker network inspect web).
+    expose: ["3000"]
+    # `web` is Traefik's network (and the app's way out); `backend` reaches Postgres and Redis.
+    networks: [backend, web]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=web
+      - traefik.http.routers.shortener.rule=Host(`${DOMAIN:-sh.jbalibrea.dev}`)
+      - traefik.http.routers.shortener.entrypoints=websecure
+      - traefik.http.routers.shortener.tls=true
+      - traefik.http.routers.shortener.tls.certresolver=cloudflare
+      - traefik.http.routers.shortener.service=shortener
+      - traefik.http.routers.shortener.middlewares=shortener-cf-only@docker
+      - traefik.http.services.shortener.loadbalancer.server.port=3000
+      # Only Cloudflare's edge may connect (Traefik checks the TCP peer: it trusts no forwarded
+      # headers), so CF-Connecting-IP cannot be forged by hitting the VPS IP directly. 403
+      # otherwise. Remove this middleware if the Cloudflare proxy (orange cloud) is turned off.
+      # Ranges: https://www.cloudflare.com/ips/ (override with CF_IP_RANGES).
+      - traefik.http.middlewares.shortener-cf-only.ipallowlist.sourcerange=${CF_IP_RANGES:-173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32}
+    # The image's HEALTHCHECK (GET /health, which also checks Postgres and Redis) applies.
 
   worker:
     <<: *app
     command: [bun, src/worker.ts]
+    # `egress`: outbound internet for link-preview scraping. Not on `web`: nothing routes to it.
+    networks: [backend, egress]
+    deploy:
+      resources:
+        # geoip-lite alone keeps ~120 MB of lookup tables in memory.
+        limits: { cpus: "0.5", memory: 320M }
     healthcheck:
       # The click loop touches this file every ~10 s while it is making progress.
       test:
@@ -68,19 +80,22 @@ services:
 
   migrate:
     <<: *app
-    build:
-      context: .
-      target: migrate
-    image: ${SHORTENER_MIGRATE_IMAGE:-shortener-migrate:latest}
-    # Rebuild on every run (cached layers make it quick): never migrate with stale SQL.
-    pull_policy: build
+    image: ${SHORTENER_MIGRATE_IMAGE:-ghcr.io/jbalibrea1/shortener-migrate:deployed}
+    # Run it with the release's `:<sha>` tag (immutable, pulled by the deploy workflow, pulled here
+    # if missing), so it can never apply a stale `:latest`. `always` would break `:deployed`,
+    # which only exists locally.
+    pull_policy: missing
     profiles: [migrate]
     restart: "no"
     command: [bun, run, db:migrate]
     networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
 
   postgres:
-    image: postgres:17-alpine
+    # Exact version + digest: a deploy never recreates the database by surprise.
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-shortener}
@@ -89,6 +104,9 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
@@ -96,13 +114,23 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
-    # AOF: the clicks stream and its consumer group survive restarts.
-    command: [redis-server, --appendonly, "yes"]
+    # AOF: the streams and their consumer groups survive restarts. The worker trims consumed stream
+    # entries every minute, so the data set stays small (caches, counters, a backlog only while
+    # the worker is down; streams are capped at ~100k entries, ~30-40 MB of typical clicks).
+    # maxmemory is a last-resort guard: once reached, volatile-lru evicts keys with a TTL (redirect
+    # cache, rate limits, daily salt, retention lock) and writes without one fail with OOM. The
+    # limit leaves ~96 MB above maxmemory for allocator overhead and the copy-on-write pages of
+    # the AOF rewrite fork.
+    command:
+      [redis-server, --appendonly, "yes", --maxmemory, 160mb, --maxmemory-policy, volatile-lru]
     volumes:
       - redis-data:/data
     networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 256M }
     healthcheck:
       test: [CMD, redis-cli, ping]
       interval: 5s
@@ -110,7 +138,7 @@ services:
       retries: 10
 
   pg-backup:
-    image: prodrigestivill/postgres-backup-local:17-alpine-d257e5d
+    image: prodrigestivill/postgres-backup-local:17-alpine-d257e5d@sha256:105ef9e12468caf71d7dad370835c8496c77854cd772fbc32993a20155fecfaf
     restart: unless-stopped
     environment:
       POSTGRES_HOST: postgres
@@ -138,6 +166,9 @@ services:
       postgres:
         condition: service_healthy
     networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
     healthcheck:
       # Scheduler alive AND a recent dump on disk: a cron that runs but keeps failing (bad
       # password, full disk, unwritable dir) turns the container unhealthy instead of silently
@@ -157,18 +188,12 @@ networks:
   # No external access: Postgres, Redis and backups only talk to each other and the app.
   backend:
     internal: true
-  # Fixed subnet so the address the app sees for connections to its published port is known in
-  # advance: with Docker's default userland proxy (and with hairpin NAT for 127.0.0.1), they
-  # arrive from this network's gateway. That gateway is the TRUSTED_PROXIES value for a reverse
-  # proxy on the host. 172.31.250.0/24 sits at the end of Docker's default 172.17-31 pools, so
-  # auto-assigned networks rarely reach it; override both if it clashes on your host.
+  # Outbound internet for the worker (metadata scraping).
   egress:
-    ipam:
-      config:
-        - subnet: ${EGRESS_SUBNET:-172.31.250.0/24}
-          gateway: ${EGRESS_GATEWAY:-172.31.250.1}
-  # web:
-  #   external: true
+  # Traefik's network, created outside this project. TRUSTED_PROXIES is its subnet (Traefik's IP
+  # on it is dynamic); every container on it is trusted too, see README "Client IP behind a proxy".
+  web:
+    external: true
 
 volumes:
   postgres-data:

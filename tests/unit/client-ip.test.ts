@@ -101,6 +101,37 @@ describe('resolveClientIp', () => {
   });
 });
 
+describe('CLIENT_IP_HEADER (client -> Cloudflare -> Traefik -> app)', () => {
+  const traefikSubnet = parseIpRangeList('172.22.0.0/16');
+  const traefik = '172.22.0.3';
+  const xff = '198.51.100.7, 172.70.1.2';
+
+  test('from a trusted peer the edge header wins over X-Forwarded-For', () => {
+    expect(resolveClientIp(traefik, xff, traefikSubnet, '203.0.113.50')).toBe('203.0.113.50');
+    expect(resolveClientIp(traefik, null, traefikSubnet, ' 203.0.113.50 ')).toBe('203.0.113.50');
+  });
+
+  test('IPv6 in the header is normalized', () => {
+    expect(resolveClientIp(traefik, xff, traefikSubnet, '2001:DB8:0:0::7')).toBe('2001:db8::7');
+    expect(resolveClientIp(traefik, xff, traefikSubnet, '::ffff:203.0.113.50')).toBe(
+      '203.0.113.50',
+    );
+  });
+
+  test('a spoofed header from an untrusted peer is ignored', () => {
+    expect(resolveClientIp('203.0.113.9', xff, traefikSubnet, '1.2.3.4')).toBe('203.0.113.9');
+    expect(resolveClientIp('203.0.113.9', null, none, '1.2.3.4')).toBe('203.0.113.9');
+  });
+
+  test('a missing or invalid header falls back to X-Forwarded-For, then the peer', () => {
+    expect(resolveClientIp(traefik, xff, traefikSubnet, null)).toBe('172.70.1.2');
+    expect(resolveClientIp(traefik, xff, traefikSubnet, 'garbage')).toBe('172.70.1.2');
+    expect(resolveClientIp(traefik, xff, traefikSubnet, '1.2.3.4, 5.6.7.8')).toBe('172.70.1.2');
+    expect(resolveClientIp(traefik, xff, traefikSubnet, '172.17.0')).toBe('172.70.1.2');
+    expect(resolveClientIp(traefik, null, traefikSubnet, '')).toBe(traefik);
+  });
+});
+
 describe('createUntrustedForwardWarning', () => {
   test('warns once per process, with the peer address', () => {
     const warnings: unknown[] = [];

@@ -39,6 +39,9 @@ import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { closeRedis, connectRedis, createRedisClient, redis } from '@/lib/redis';
 import { registerShutdown } from '@/lib/shutdown';
+import { trimConsumedEntries } from '@/lib/stream-trim';
+import { CLICKS_STREAM } from '@/domains/analytics/click-event';
+import { METADATA_STREAM } from '@/domains/links/metadata-job';
 
 const log = logger.child({ process: 'worker' });
 const consumer = `${hostname()}-${process.pid}`;
@@ -46,6 +49,7 @@ const consumer = `${hostname()}-${process.pid}`;
 const ERROR_BACKOFF_MS = 1_000;
 const CLAIM_INTERVAL_MS = 60_000;
 const RETENTION_CHECK_MS = 60 * 60 * 1000;
+const STREAM_TRIM_MS = 60_000;
 /** Scrapes in flight per worker: they mostly wait on remote servers. */
 const METADATA_CONCURRENCY = 4;
 const METADATA_CLAIM_INTERVAL_MS = 15_000;
@@ -300,6 +304,24 @@ async function runRetentionScheduler(): Promise<void> {
   }
 }
 
+// Stream trimming: acked entries stay in a stream until trimmed, and Redis memory is capped.
+
+async function runStreamTrimmer(): Promise<void> {
+  while (!stopping) {
+    for (const stream of [CLICKS_STREAM, METADATA_STREAM]) {
+      try {
+        const trimmed = await trimConsumedEntries(redis, stream);
+        if (trimmed > 0) log.debug('Consumed stream entries trimmed', { stream, trimmed });
+      } catch (err) {
+        log.warn('Stream trim failed', { stream, err });
+      }
+    }
+    for (let waited = 0; waited < STREAM_TRIM_MS && !stopping; waited += ERROR_BACKOFF_MS) {
+      await sleep(ERROR_BACKOFF_MS);
+    }
+  }
+}
+
 // Lifecycle
 
 // The shared client (salts, retention lock) has no offline queue: connect it before the loops.
@@ -315,6 +337,7 @@ const loops = Promise.all([
   runClickConsumer(clickClient),
   runMetadataConsumer(metadataReader, metadataOps),
   runRetentionScheduler(),
+  runStreamTrimmer(),
 ]).catch((err: unknown) => {
   log.error('Worker loop crashed', { err });
   process.exit(1);

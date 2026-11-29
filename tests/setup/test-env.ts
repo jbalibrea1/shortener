@@ -6,6 +6,7 @@ process.env.BETTER_AUTH_SECRET = 'test-secret-test-secret-test-secret-0000';
 process.env.BETTER_AUTH_URL = 'http://localhost:3000';
 process.env.PUBLIC_BASE_URL = 'http://localhost:3000';
 process.env.TRUSTED_PROXIES = '10.0.0.0/8';
+process.env.CLIENT_IP_HEADER = '';
 process.env.ADMIN_EMAILS = '';
 
 if (suite === 'integration') {

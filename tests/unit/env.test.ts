@@ -53,6 +53,27 @@ describe('parseEnv', () => {
     expect(env.TRUSTED_PROXIES).toBe('10.0.0.1, 172.16.0.0/12,::1');
   });
 
+  test('CLIENT_IP_HEADER defaults to empty and accepts the production pairing', () => {
+    expect(parseEnv(validSource).CLIENT_IP_HEADER).toBe('');
+    const env = parseEnv({
+      ...validSource,
+      TRUSTED_PROXIES: '172.22.0.0/16',
+      CLIENT_IP_HEADER: 'cf-connecting-ip',
+    });
+    expect(env.CLIENT_IP_HEADER).toBe('cf-connecting-ip');
+  });
+
+  test('rejects CLIENT_IP_HEADER without TRUSTED_PROXIES or with an invalid name', () => {
+    const lone = issuesOf({ ...validSource, CLIENT_IP_HEADER: 'cf-connecting-ip' });
+    expect(lone.some((issue) => issue.startsWith('CLIENT_IP_HEADER:'))).toBe(true);
+    const invalid = issuesOf({
+      ...validSource,
+      TRUSTED_PROXIES: '172.22.0.0/16',
+      CLIENT_IP_HEADER: 'cf connecting ip',
+    });
+    expect(invalid.some((issue) => issue.startsWith('CLIENT_IP_HEADER:'))).toBe(true);
+  });
+
   test('rejects malformed TRUSTED_PROXIES without echoing them', () => {
     const issues = issuesOf({ ...validSource, TRUSTED_PROXIES: '10.0.0.1,proxy.internal' });
     expect(issues.some((issue) => issue.startsWith('TRUSTED_PROXIES:'))).toBe(true);

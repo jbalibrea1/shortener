@@ -1,5 +1,6 @@
 import { Elysia } from 'elysia';
 import { isTrustedPeer } from '@/lib/client-ip';
+import { env } from '@/lib/env';
 import { type Logger, logger } from '@/lib/logger';
 
 export const REQUEST_ID_HEADER = 'x-request-id';
@@ -24,6 +25,14 @@ export function pickRequestId(inbound: string | null, fromTrustedProxy: boolean)
   return crypto.randomUUID();
 }
 
+// Behind an edge (CLIENT_IP_HEADER set) X-Request-Id passes through from the client; the edge's
+// own id (Cloudflare's cf-ray) does not.
+export function inboundRequestIdHeader(clientIpHeader: string): string {
+  return clientIpHeader ? 'cf-ray' : REQUEST_ID_HEADER;
+}
+
+const inboundIdHeader = inboundRequestIdHeader(env.CLIENT_IP_HEADER);
+
 export function requestLogger(request: Request): Logger {
   return requests.get(request)?.log ?? baseLog;
 }
@@ -40,10 +49,7 @@ function responseStatus(responseValue: unknown, fallback: number | string | unde
 // Logs the path, never the query string (it may carry tokens). Redirects log at debug: hot path.
 export const requestLog = new Elysia({ name: 'infra.request-log' })
   .onRequest(({ request, server, set }) => {
-    const id = pickRequestId(
-      request.headers.get(REQUEST_ID_HEADER),
-      isTrustedPeer(request, server),
-    );
+    const id = pickRequestId(request.headers.get(inboundIdHeader), isTrustedPeer(request, server));
     requests.set(request, {
       id,
       startedAt: performance.now(),

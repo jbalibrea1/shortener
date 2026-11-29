@@ -94,7 +94,23 @@ jobs:
           restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
 
       - run: bun install --frozen-lockfile
-      - name: Apply migrations to the CI database
+
+      # The slim production migrate image applies the schema, so a runtime dependency missing
+      # from it fails here and not on the server. `bun run db:migrate` afterwards must be a no-op.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build migrate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          tags: shortener-migrate:integration
+          push: false
+          load: true
+          build-args: BUN_VERSION=${{ env.BUN_VERSION }}
+          cache-from: type=gha,scope=migrate
+      - name: Apply migrations to the CI database with the migrate image
+        run: docker run --rm --network host -e DATABASE_URL shortener-migrate:integration
+      - name: Dev migrations agree (nothing left to apply)
         run: bun run db:migrate
       - run: bun run test:integration
 
@@ -133,9 +149,19 @@ jobs:
           target: migrate
           tags: shortener-migrate:ci
           push: false
+          # Loaded to smoke-test it: the slim image must still start drizzle-kit and see the SQL.
+          load: true
           build-args: BUN_VERSION=${{ env.BUN_VERSION }}
           cache-from: type=gha,scope=migrate
           cache-to: type=gha,scope=migrate,mode=max
+
+      - name: Smoke-test migrate image
+        run: |
+          docker run --rm --network none shortener-migrate:ci bunx drizzle-kit --version
+          docker run --rm --network none --entrypoint bun shortener-migrate:ci -e \
+            'const { entries } = await Bun.file("src/db/drizzle/meta/_journal.json").json(); console.log(`${entries.length} migrations`);'
+          bytes=$(docker image inspect shortener-migrate:ci --format '{{.Size}}')
+          echo "Migrate image size: **$((bytes / 1000 / 1000)) MB**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check runner image size
         run: |

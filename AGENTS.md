@@ -23,7 +23,7 @@ A single app on a single domain:
 - `src/server.ts` starts it, handles graceful shutdown and exports `type App` for Eden.
 - In production Elysia serves `dist/` (the Vite build) with an SPA fallback (`src/api/infra/spa.ts`), plus `/api/*`, `/health` and `/:code` (the redirect).
 - In dev, Vite (`:5173`) proxies `/api`, `/health` and paths shaped like a short code to Elysia (`:3000`). The list of reserved paths that can never be codes lives in `src/lib/reserved-paths.ts`.
-- `src/worker.ts` is a separate process (same image) that consumes the click stream, scrapes link metadata and runs click retention.
+- `src/worker.ts` is a separate process (same image) that consumes the click stream, scrapes link metadata, runs click retention and trims consumed entries from the `clicks` and `metadata` streams every minute (`src/lib/stream-trim.ts`: `XACK` does not delete, and production Redis has `maxmemory`). Never trim below a group's oldest pending entry.
 - Link metadata: link creation XADDs `{ link_id, url, attempt }` to the `metadata` stream (fire-and-forget, never fails creation). The worker reads it with consumer group `workers` (up to 4 jobs in parallel, own Redis clients), acks only after the DB update commits, retries transient failures (timeouts, network, 408/429/5xx) through the `metadata:delayed` ZSET with backoff 15 s → 1 min → 4 min → 16 min, and moves jobs to `metadata:dead` after 5 attempts. Permanent outcomes (other 4xx, non-HTML, SSRF guard, deleted link) are acked without retry. Updates only set fields that were found (never null out a title). Pure logic and tests: `src/domains/links/metadata-job.ts`; Redis commands: `metadata-queue.api.ts`.
 
 ## Project Structure
@@ -53,9 +53,11 @@ tests/
 ├── unit/             # Unit + route tests via app.handle (no Postgres/Redis)
 └── integration/      # Against real Postgres/Redis (opt-in, writes test data)
 
-Dockerfile            # Multi-stage: runner (app + worker) and migrate targets
-docker-compose.yml    # Production: app, worker, postgres, redis, pg-backup, migrate (profile)
+Dockerfile            # Multi-stage: runner (app + worker) and slim migrate (drizzle-kit only) targets
+docker-compose.yml    # Production (VPS, Traefik, GHCR images): app, worker, postgres, redis, pg-backup, migrate (profile)
+docker-compose.build.yml # Override to build those images locally instead of pulling them
 docker-compose.dev.yml # Dev dependencies only (Postgres + Redis)
+.github/workflows/    # ci.yml (quality gate), deploy.yml (CI green on main -> GHCR -> VPS, never migrates)
 ```
 
 ### Domain File Conventions
@@ -114,9 +116,12 @@ bun test tests/unit/env.test.ts                       # A single file
 # Integration (writes test users/links: dev or disposable DB only, migrations applied)
 INTEGRATION_DATABASE_URL=postgres://... INTEGRATION_REDIS_URL=redis://... bun run test:integration
 
-# Production (see README.md)
-docker compose build && docker compose up -d
-docker compose --profile migrate run --rm --build migrate   # Apply migrations (USER ONLY)
+# Production (see README.md "Deploy to the VPS"): deploy.yml pulls and recreates shortener-app/worker
+# after CI passes on main, tags them :deployed, rolls back if unhealthy; stops if migrations are pending.
+# On the VPS, with the <sha> the guard prints:
+SHORTENER_MIGRATE_IMAGE=ghcr.io/jbalibrea1/shortener-migrate:<sha> docker compose --profile migrate run --rm migrate   # USER ONLY
+# Local prod-like stack built from the checkout:
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
 `ADMIN_EMAILS` only promotes users whose email is **verified**, and email verification is not implemented yet (sign-up creates unverified users, change-email is disabled), so today it has no effect: the first admin is created with `bun run admin:promote <email>`. Once it applies, an admin listed there who is demoted gets the role back at their next sign-in; remove them from the list first.
@@ -241,7 +246,7 @@ await tx
 
 ### Client IP, Proxies and Request Security
 
-- The client IP comes **only** from `getClientIp()` in `src/lib/client-ip.ts`. Never read `X-Forwarded-For` (or `server.requestIP`) anywhere else. It trusts `X-Forwarded-For` only when the socket peer is in `TRUSTED_PROXIES` (IPs/CIDRs), and then takes the right-most untrusted hop. Inbound `X-Request-Id` is accepted under the same rule.
+- The client IP comes **only** from `getClientIp()` in `src/lib/client-ip.ts`. Never read `X-Forwarded-For`, the `CLIENT_IP_HEADER` header (e.g. `cf-connecting-ip`) or `server.requestIP` anywhere else. Forwarded headers count only when the socket peer is in `TRUSTED_PROXIES` (IPs/CIDRs): then a valid single IP in `CLIENT_IP_HEADER` wins, else the right-most untrusted `X-Forwarded-For` hop. Inbound `X-Request-Id` is accepted only from `TRUSTED_PROXIES`, and not at all when `CLIENT_IP_HEADER` is set (then `cf-ray` is used, see `inboundRequestIdHeader()`). Production: client -> Cloudflare -> Traefik -> app, `TRUSTED_PROXIES` = the `web` subnet, `CLIENT_IP_HEADER=cf-connecting-ip`, and a Traefik `ipAllowList` of Cloudflare's ranges on the app router (`docker-compose.yml`) so the header cannot be forged.
 - Global hooks in `src/app.ts`: `requestLog` (request id + one access log line; use `requestLogger(request)` for request-scoped logs), `securityHeaders` (CSP and friends on every response; redirects strip the document-only ones), `originCheck` (state-changing `/api/*` routes outside `/api/auth` reject a foreign `Origin`/`Referer` with `403 BAD_ORIGIN`; cookie-bearing requests without either are rejected too) and `errorHandler` (every error is `{ error, code }`).
 - CSP is `script-src 'self'`: never add inline `<script>` to `index.html` or inline event handlers; load scripts from `public/` instead. `style-src` keeps `'unsafe-inline'` only because Recharts/shadcn chart, Sonner and Radix set inline styles.
 - Rate limits: the `rateLimit: { name, windowSec, ip?, user? }` macro from `src/api/infra/rate-limit.ts` (one Redis round trip, fails open). Authenticated callers are counted per user, anonymous ones per IP. Apply it to new mutation or expensive routes, and add `429: ErrorBody` to the route's `response`. Anonymous IPv6 callers are keyed by /64. The redirect does not use the macro: it calls `hitRateLimit` only for code-shaped paths, concurrently with the cache read.

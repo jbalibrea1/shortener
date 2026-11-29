@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { pickRequestId } from '@/api/infra/request-log';
+import { inboundRequestIdHeader, pickRequestId } from '@/api/infra/request-log';
 import {
   baseSecurityHeaders,
   CONTENT_SECURITY_POLICY,
@@ -70,6 +70,14 @@ describe('request id', () => {
     expect(pickRequestId('abc-123', false)).not.toBe('abc-123');
     expect(pickRequestId('bad id\n', true)).not.toBe('bad id\n');
     expect(pickRequestId('x'.repeat(200), true)).toHaveLength(36);
+  });
+
+  test('behind an edge the inbound id comes from cf-ray, never X-Request-Id', () => {
+    expect(inboundRequestIdHeader('')).toBe('x-request-id');
+    expect(inboundRequestIdHeader('cf-connecting-ip')).toBe('cf-ray');
+    expect(pickRequestId('8f1a2b3c4d5e6f70-MAD', true)).toBe('8f1a2b3c4d5e6f70-MAD');
+    expect(pickRequestId('8f1a2b3c4d5e6f70-MAD', false)).toHaveLength(36);
+    expect(pickRequestId(null, true)).toHaveLength(36);
   });
 });
 

@@ -19,6 +19,8 @@ export const EnvSchema = t.Object({
   ADMIN_EMAILS: t.String({ default: '' }),
   // Reverse proxy IPs/CIDRs whose X-Forwarded-For and X-Request-Id are believed.
   TRUSTED_PROXIES: t.String({ default: '' }),
+  // Single-IP header set by the edge (`cf-connecting-ip`), believed only from TRUSTED_PROXIES.
+  CLIENT_IP_HEADER: t.String({ pattern: '^[A-Za-z0-9-]*$', default: '' }),
 });
 
 export type Env = Static<typeof EnvSchema>;
@@ -79,6 +81,10 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   const invalidProxies = invalidIpRangeEntries(raw.TRUSTED_PROXIES ?? '').length;
   if (invalidProxies > 0) {
     issues.set('TRUSTED_PROXIES', `${invalidProxies} entries are not valid IPs or CIDRs`);
+  }
+
+  if (raw.CLIENT_IP_HEADER && !raw.TRUSTED_PROXIES) {
+    issues.set('CLIENT_IP_HEADER', 'Requires TRUSTED_PROXIES (the proxy that sets the header)');
   }
 
   // Value.Check doubles as the type guard that narrows `candidate` to Env.

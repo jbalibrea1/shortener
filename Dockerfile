@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # One image for the web app (default CMD) and the worker (`bun src/worker.ts`). The `migrate`
-# target adds dev dependencies (drizzle-kit) for the one-off migration service.
+# target is a separate slim image with only drizzle-kit and the SQL in src/db/drizzle.
 ARG BUN_VERSION=1.4.5
 
 FROM oven/bun:${BUN_VERSION}-alpine AS base
@@ -25,11 +25,41 @@ FROM deps AS build
 COPY . .
 RUN bun run build
 
-# One-off migrations: `docker compose --profile migrate run --rm --build migrate` (operator-run).
-FROM deps AS migrate
+# Only what `drizzle-kit migrate` loads: drizzle-kit (+ its esbuild/tsx config loader), drizzle-orm's
+# migrator and the postgres.js driver (~250 MB image instead of ~1 GB with every dev dependency).
+# package.json is cut down to those three (same ranges) next to the full bun.lock, so Bun keeps the
+# locked versions while pruning the rest; the check fails the build if any installed package
+# (transitive ones included) is not exactly a version from the original lockfile.
+FROM base AS migrate-deps
+COPY package.json bun.lock ./
+RUN cp bun.lock /tmp/full.lock \
+  && bun -e ' \
+  const pkg = await Bun.file("package.json").json(); \
+  const ranges = { ...pkg.dependencies, ...pkg.devDependencies }; \
+  const keep = ["drizzle-kit", "drizzle-orm", "postgres"]; \
+  await Bun.write("package.json", JSON.stringify({ \
+    name: pkg.name, private: true, type: pkg.type, \
+    scripts: { "db:migrate": pkg.scripts["db:migrate"] }, \
+    dependencies: Object.fromEntries(keep.map((name) => [name, ranges[name]])), \
+  }, null, 2));' \
+  && bun install --omit=dev --omit=peer \
+  && bun -e ' \
+  const full = await Bun.file("/tmp/full.lock").text(); \
+  const pruned = await Bun.file("bun.lock").text(); \
+  const resolved = [...pruned.matchAll(/: \["([^"]+@[^"]+)",/g)].map((match) => match[1]); \
+  const drifted = resolved.filter((id) => !full.includes(`["${id}",`)); \
+  if (resolved.length === 0 || drifted.length > 0) throw new Error(`not in bun.lock: ${drifted}`); \
+  console.log(`migrate deps: ${resolved.length} packages, all from bun.lock`);' \
+  && rm -f bun.lock /tmp/full.lock
+
+# One-off migrations: `docker compose --profile migrate run --rm migrate` (operator-run, never
+# automatic). Same `bun run db:migrate` as in development, against DATABASE_URL.
+FROM base AS migrate
 ENV NODE_ENV=production
-COPY package.json drizzle.config.ts tsconfig.json ./
-COPY src/db ./src/db
+COPY --from=migrate-deps /app/node_modules ./node_modules
+COPY --from=migrate-deps /app/package.json ./package.json
+COPY drizzle.config.ts ./
+COPY src/db/drizzle ./src/db/drizzle
 USER bun
 CMD ["bun", "run", "db:migrate"]
 

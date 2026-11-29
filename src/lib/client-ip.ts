@@ -11,6 +11,7 @@ export interface RequestIpSource {
 }
 
 const trustedProxies: IpRangeList = parseIpRangeList(env.TRUSTED_PROXIES);
+const edgeIpHeader = env.CLIENT_IP_HEADER.toLowerCase();
 
 // Some proxies append the port: `1.2.3.4:5678`, `[::1]:5678`.
 function stripPort(entry: string): string {
@@ -20,14 +21,19 @@ function stripPort(entry: string): string {
   return v4WithPort?.[1] ?? entry;
 }
 
-// X-Forwarded-For counts only from a trusted peer; the right-most untrusted hop is the client.
+// Forwarded headers count only from a trusted peer. A valid edge header (CLIENT_IP_HEADER) wins;
+// otherwise the right-most untrusted X-Forwarded-For hop is the client.
 export function resolveClientIp(
   peer: string | null,
   forwardedFor: string | null,
   trusted: IpRangeList,
+  edgeClientIp: string | null = null,
 ): string | null {
   const peerIp = peer ? normalizeIp(peer) : null;
-  if (!peerIp || !forwardedFor || !trusted.contains(peerIp)) return peerIp;
+  if (!peerIp || !trusted.contains(peerIp)) return peerIp;
+  const fromEdge = edgeClientIp ? normalizeIp(edgeClientIp.trim()) : null;
+  if (fromEdge) return fromEdge;
+  if (!forwardedFor) return peerIp;
 
   // Entries left of the client are client-written; a malformed hop stops the walk.
   const hops = forwardedFor.split(',');
@@ -69,7 +75,7 @@ export function isTrustedPeer(
   return peer !== null && trustedProxies.contains(peer);
 }
 
-/** The only place that reads X-Forwarded-For: every caller must go through here. */
+/** The only place that reads X-Forwarded-For / CLIENT_IP_HEADER: every caller goes through here. */
 export function getClientIp(
   request: Request,
   server: RequestIpSource | null | undefined,
@@ -79,7 +85,8 @@ export function getClientIp(
   if (peer !== null && forwardedFor !== null && !trustedProxies.contains(peer)) {
     warnUntrustedForward(normalizeIp(peer) ?? peer);
   }
-  return resolveClientIp(peer, forwardedFor, trustedProxies);
+  const edgeClientIp = edgeIpHeader ? request.headers.get(edgeIpHeader) : null;
+  return resolveClientIp(peer, forwardedFor, trustedProxies, edgeClientIp);
 }
 
 export function withClientIpHeader(request: Request, ip: string | null): Request {
