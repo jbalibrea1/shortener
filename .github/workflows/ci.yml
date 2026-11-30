@@ -1,0 +1,175 @@
+# Quality gate for every push and pull request. Needs no secrets: the integration job runs
+# against throwaway Postgres/Redis service containers, and images are built but never pushed.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# A newer push to the same branch/PR supersedes the running checks.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Keep in sync with ARG BUN_VERSION in the Dockerfile.
+  BUN_VERSION: 1.4.5
+
+jobs:
+  check:
+    name: Lint, typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Cache Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
+
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run typecheck
+      - run: bun run test:unit
+      - run: bun run build
+
+  integration:
+    name: Integration tests (Postgres + Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: shortener
+          POSTGRES_PASSWORD: shortener
+          POSTGRES_DB: shortener
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shortener -d shortener"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Throwaway CI service containers: fixed credentials, not secrets.
+      DATABASE_URL: postgres://shortener:shortener@localhost:5432/shortener
+      INTEGRATION_DATABASE_URL: postgres://shortener:shortener@localhost:5432/shortener
+      INTEGRATION_REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Cache Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
+
+      - run: bun install --frozen-lockfile
+
+      # The slim production migrate image applies the schema, so a runtime dependency missing
+      # from it fails here and not on the server. `bun run db:migrate` afterwards must be a no-op.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build migrate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          tags: shortener-migrate:integration
+          push: false
+          load: true
+          build-args: BUN_VERSION=${{ env.BUN_VERSION }}
+          cache-from: type=gha,scope=migrate
+      - name: Apply migrations to the CI database with the migrate image
+        run: docker run --rm --network host -e DATABASE_URL shortener-migrate:integration
+      - name: Dev migrations agree (nothing left to apply)
+        run: bun run db:migrate
+      - run: bun run test:integration
+
+  docker:
+    name: Docker images (runner + migrate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Uncompressed size budget for the runner image (~385 MB today, most of it the Bun base
+      # image and geoip-lite's data). Raise it deliberately if a new runtime dependency needs it.
+      RUNNER_IMAGE_BUDGET_MB: 450
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build runner image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runner
+          tags: shortener:ci
+          push: false
+          # Loaded into the local Docker engine only to measure its size.
+          load: true
+          build-args: BUN_VERSION=${{ env.BUN_VERSION }}
+          cache-from: type=gha,scope=runner
+          cache-to: type=gha,scope=runner,mode=max
+
+      - name: Build migrate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          tags: shortener-migrate:ci
+          push: false
+          # Loaded to smoke-test it: the slim image must still start drizzle-kit and see the SQL.
+          load: true
+          build-args: BUN_VERSION=${{ env.BUN_VERSION }}
+          cache-from: type=gha,scope=migrate
+          cache-to: type=gha,scope=migrate,mode=max
+
+      - name: Smoke-test migrate image
+        run: |
+          docker run --rm --network none shortener-migrate:ci bunx drizzle-kit --version
+          docker run --rm --network none --entrypoint bun shortener-migrate:ci -e \
+            'const { entries } = await Bun.file("src/db/drizzle/meta/_journal.json").json(); console.log(`${entries.length} migrations`);'
+          bytes=$(docker image inspect shortener-migrate:ci --format '{{.Size}}')
+          echo "Migrate image size: **$((bytes / 1000 / 1000)) MB**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check runner image size
+        run: |
+          bytes=$(docker image inspect shortener:ci --format '{{.Size}}')
+          mb=$((bytes / 1000 / 1000))
+          echo "Runner image: ${mb} MB (budget ${RUNNER_IMAGE_BUDGET_MB} MB)"
+          echo "Runner image size: **${mb} MB** (budget ${RUNNER_IMAGE_BUDGET_MB} MB)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$mb" -gt "$RUNNER_IMAGE_BUDGET_MB" ]; then
+            echo "::error::Runner image is ${mb} MB, over the ${RUNNER_IMAGE_BUDGET_MB} MB budget"
+            exit 1
+          fi

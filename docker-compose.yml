@@ -1,0 +1,200 @@
+# Production stack: app (`shortener-app`) + worker + Postgres + Redis + daily backups, behind
+# Traefik. Deploys are done by .github/workflows/deploy.yml (README.md, "Deploy to the VPS"):
+#
+#   docker compose up -d                                         # (re)start the deployed release
+#   SHORTENER_MIGRATE_IMAGE=ghcr.io/jbalibrea1/shortener-migrate:<sha> \
+#     docker compose --profile migrate run --rm migrate          # apply migrations (operator-run)
+#
+# App and worker default to the local `:deployed` tags, which the workflow moves to the release
+# it has just brought up healthy, so a manual `up` runs exactly that release. There are no
+# `build:` sections: nothing is built on the server (docker-compose.build.yml does it locally).
+#
+# Configuration comes from `.env` next to this file (see .env.example and README.md): it is both
+# the app's env_file and the source of the ${...} values below. Postgres and Redis are only on
+# the internal `backend` network and publish no ports. The app publishes no port either: Traefik
+# reaches it on the external `web` network.
+name: shortener
+
+x-app: &app
+  image: ${SHORTENER_IMAGE:-ghcr.io/jbalibrea1/shortener:deployed}
+  restart: unless-stopped
+  env_file: ${APP_ENV_FILE:-.env}
+  environment:
+    NODE_ENV: production
+    # Built from the POSTGRES_* values so the password lives in one place. Use a URL-safe
+    # password (e.g. `openssl rand -hex 24`).
+    DATABASE_URL: postgres://${POSTGRES_USER:-shortener}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-shortener}
+    REDIS_URL: redis://redis:6379
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  # Not `app`: the service name is a DNS alias on the shared `web` network, where other projects'
+  # `app` services live too.
+  shortener-app:
+    <<: *app
+    expose: ["3000"]
+    # `web` is Traefik's network (and the app's way out); `backend` reaches Postgres and Redis.
+    networks: [backend, web]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=web
+      - traefik.http.routers.shortener.rule=Host(`${DOMAIN:-sh.jbalibrea.dev}`)
+      - traefik.http.routers.shortener.entrypoints=websecure
+      - traefik.http.routers.shortener.tls=true
+      - traefik.http.routers.shortener.tls.certresolver=cloudflare
+      - traefik.http.routers.shortener.service=shortener
+      - traefik.http.routers.shortener.middlewares=shortener-cf-only@docker
+      - traefik.http.services.shortener.loadbalancer.server.port=3000
+      # Only Cloudflare's edge may connect (Traefik checks the TCP peer: it trusts no forwarded
+      # headers), so CF-Connecting-IP cannot be forged by hitting the VPS IP directly. 403
+      # otherwise. Remove this middleware if the Cloudflare proxy (orange cloud) is turned off.
+      # Ranges: https://www.cloudflare.com/ips/ (override with CF_IP_RANGES).
+      - traefik.http.middlewares.shortener-cf-only.ipallowlist.sourcerange=${CF_IP_RANGES:-173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32}
+    # The image's HEALTHCHECK (GET /health, which also checks Postgres and Redis) applies.
+
+  worker:
+    <<: *app
+    command: [bun, src/worker.ts]
+    # `egress`: outbound internet for link-preview scraping. Not on `web`: nothing routes to it.
+    networks: [backend, egress]
+    deploy:
+      resources:
+        # geoip-lite alone keeps ~120 MB of lookup tables in memory.
+        limits: { cpus: "0.5", memory: 320M }
+    healthcheck:
+      # The click loop touches this file every ~10 s while it is making progress.
+      test:
+        - CMD-SHELL
+        - test $$(( $$(date +%s) - $$(stat -c %Y /tmp/shortener-worker.heartbeat) )) -lt 60
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  migrate:
+    <<: *app
+    image: ${SHORTENER_MIGRATE_IMAGE:-ghcr.io/jbalibrea1/shortener-migrate:deployed}
+    # Run it with the release's `:<sha>` tag (immutable, pulled by the deploy workflow, pulled here
+    # if missing), so it can never apply a stale `:latest`. `always` would break `:deployed`,
+    # which only exists locally.
+    pull_policy: missing
+    profiles: [migrate]
+    restart: "no"
+    command: [bun, run, db:migrate]
+    networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
+  postgres:
+    # Exact version + digest: a deploy never recreates the database by surprise.
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-shortener}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-shortener}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    # AOF: the streams and their consumer groups survive restarts. The worker trims consumed stream
+    # entries every minute, so the data set stays small (caches, counters, a backlog only while
+    # the worker is down; streams are capped at ~100k entries, ~30-40 MB of typical clicks).
+    # maxmemory is a last-resort guard: once reached, volatile-lru evicts keys with a TTL (redirect
+    # cache, rate limits, daily salt, retention lock) and writes without one fail with OOM. The
+    # limit leaves ~96 MB above maxmemory for allocator overhead and the copy-on-write pages of
+    # the AOF rewrite fork.
+    command:
+      [redis-server, --appendonly, "yes", --maxmemory, 160mb, --maxmemory-policy, volatile-lru]
+    volumes:
+      - redis-data:/data
+    networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 256M }
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pg-backup:
+    image: prodrigestivill/postgres-backup-local:17-alpine-d257e5d@sha256:105ef9e12468caf71d7dad370835c8496c77854cd772fbc32993a20155fecfaf
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-shortener}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-shortener}
+      # Compressed plain SQL, restorable into an empty database as any role.
+      POSTGRES_EXTRA_OPTS: -Z1 --no-owner --no-privileges
+      SCHEDULE: ${BACKUP_SCHEDULE:-@daily}
+      BACKUP_KEEP_DAYS: 7
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 0
+      HEALTHCHECK_PORT: 8080
+      # A first dump right away, so the freshness healthcheck has something to look at.
+      BACKUP_ON_START: "TRUE"
+      # Healthcheck fails when the newest dump in last/ is older than this (26 h by default, for
+      # the daily schedule; raise it with a sparser BACKUP_SCHEDULE).
+      BACKUP_MAX_AGE_MINUTES: ${BACKUP_MAX_AGE_MINUTES:-1560}
+    # The image runs as root unless told otherwise; uid/gid 70 is `postgres` in this Alpine image
+    # (999 is the Debian variant). Host dir: `mkdir -p backups && sudo chown -R 70:70 backups`.
+    user: "70:70"
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+    healthcheck:
+      # Scheduler alive AND a recent dump on disk: a cron that runs but keeps failing (bad
+      # password, full disk, unwritable dir) turns the container unhealthy instead of silently
+      # keeping stale backups. `-type f` skips the *-latest symlink.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS -o /dev/null http://localhost:8080/ &&
+          find /backups/last -maxdepth 1 -type f -name '*.sql.gz'
+          -mmin -$$BACKUP_MAX_AGE_MINUTES | grep -q .
+      interval: 1m
+      start_period: 2m
+      timeout: 5s
+      retries: 3
+
+networks:
+  # No external access: Postgres, Redis and backups only talk to each other and the app.
+  backend:
+    internal: true
+  # Outbound internet for the worker (metadata scraping).
+  egress:
+  # Traefik's network, created outside this project. TRUSTED_PROXIES is its subnet (Traefik's IP
+  # on it is dynamic); every container on it is trusted too, see README "Client IP behind a proxy".
+  web:
+    external: true
+
+volumes:
+  postgres-data:
+  redis-data:

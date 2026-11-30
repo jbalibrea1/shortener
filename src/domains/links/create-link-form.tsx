@@ -1,0 +1,121 @@
+import { useForm } from 'react-hook-form';
+import { Button } from '@/components/ui/button';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
+import {
+  CreateLinkFormSchema,
+  type CreateLinkFormValues,
+  normalizeUrlInput,
+} from '@/domains/links/link-form.schema';
+import { type LinkItem, useCreateLink } from '@/domains/links/links.queries';
+import type { UrlRejection } from '@/domains/links/url-rules.shared';
+import { isApiError } from '@/lib/api-client';
+import { errorMessage, isRecord } from '@/lib/errors';
+import { typeboxResolver } from '@/lib/typebox-resolver';
+import { cn } from '@/lib/utils';
+
+// Spanish copy of URL_REJECTION_MESSAGES (the API returns them in English). Typed by the
+// server's UrlRejection union, so a new rejection reason fails to compile until it is added here.
+const URL_REJECTION_MESSAGES_ES: Record<UrlRejection, string> = {
+  invalid: 'Esa URL no es válida. Revisa que esté bien escrita (p. ej. https://ejemplo.com).',
+  too_long: 'La URL es demasiado larga.',
+  protocol: 'Solo se pueden acortar enlaces http:// o https://.',
+  credentials: 'Las URLs con usuario o contraseña no están permitidas.',
+  own_domain: 'No se pueden acortar enlaces a este mismo sitio.',
+  private_address: 'No se permiten enlaces a direcciones privadas o locales.',
+  local_hostname: 'No se permiten enlaces a nombres de host locales.',
+};
+
+function isUrlRejection(value: unknown): value is UrlRejection {
+  return typeof value === 'string' && Object.hasOwn(URL_REJECTION_MESSAGES_ES, value);
+}
+
+function createLinkErrorMessage(error: unknown): string {
+  if (isApiError(error) && error.status === 400 && isRecord(error.value)) {
+    const { reason } = error.value;
+    if (error.value.code === 'INVALID_URL' && isUrlRejection(reason)) {
+      return URL_REJECTION_MESSAGES_ES[reason];
+    }
+    return URL_REJECTION_MESSAGES_ES.invalid;
+  }
+  return errorMessage(error, 'No se ha podido acortar el enlace. Inténtalo de nuevo.');
+}
+
+type CreateLinkFormProps = {
+  onCreated: (link: LinkItem) => void;
+  /** `hero` = large single-row input for the landing page. */
+  variant?: 'hero' | 'compact';
+  autoFocus?: boolean;
+};
+
+export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: CreateLinkFormProps) {
+  const createLink = useCreateLink();
+  const {
+    register,
+    handleSubmit,
+    setError,
+    reset,
+    formState: { errors },
+  } = useForm<CreateLinkFormValues>({
+    resolver: typeboxResolver(CreateLinkFormSchema),
+    defaultValues: { url: '' },
+  });
+
+  const onSubmit = handleSubmit(async ({ url }) => {
+    try {
+      const link = await createLink.mutateAsync(normalizeUrlInput(url));
+      reset();
+      onCreated(link);
+    } catch (error) {
+      setError(
+        'url',
+        { type: 'server', message: createLinkErrorMessage(error) },
+        { shouldFocus: true },
+      );
+    }
+  });
+
+  const urlError = errors.url?.message;
+  const isHero = variant === 'hero';
+
+  return (
+    <form onSubmit={onSubmit} noValidate className="w-full">
+      <Field data-invalid={urlError ? true : undefined}>
+        <FieldLabel htmlFor="create-link-url" className={cn(isHero && 'sr-only')}>
+          URL que quieres acortar
+        </FieldLabel>
+        <div className={cn('flex gap-2', isHero ? 'flex-col sm:flex-row' : 'flex-col')}>
+          <Input
+            id="create-link-url"
+            type="url"
+            inputMode="url"
+            autoComplete="url"
+            placeholder="https://ejemplo.com/una-url-muy-larga"
+            autoFocus={autoFocus}
+            aria-invalid={urlError ? true : undefined}
+            aria-describedby={urlError ? 'create-link-url-error' : undefined}
+            className={cn(
+              isHero && 'h-11 bg-background text-base shadow-xs sm:flex-1 md:text-base',
+            )}
+            {...register('url')}
+          />
+          <Button
+            type="submit"
+            size={isHero ? 'lg' : 'default'}
+            disabled={createLink.isPending}
+            className={cn(isHero && 'h-11 px-5 pointer-coarse:h-11')}
+          >
+            {createLink.isPending && <Spinner data-icon="inline-start" />}
+            Acortar
+          </Button>
+        </div>
+        {urlError && (
+          <FieldError id="create-link-url-error" className={cn(isHero && 'px-1 pb-1 text-left')}>
+            {urlError}
+          </FieldError>
+        )}
+      </Field>
+    </form>
+  );
+}

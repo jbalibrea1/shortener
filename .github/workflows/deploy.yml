@@ -1,0 +1,261 @@
+# Production deploy to the VPS. Runs only after CI succeeded for a push to main (or by hand to
+# redeploy / roll back an already-built tag). It never applies migrations: if the release brings
+# new ones, the deploy stops before touching app/worker and prints the command for the operator.
+#
+# Images are pushed with GITHUB_TOKEN. The `production` environment holds GHCR_READ_TOKEN
+# (read:packages only, used by the server), VPS_HOST, VPS_USER, VPS_PORT, VPS_SSH_KEY,
+# VPS_SSH_FINGERPRINT and VPS_PROJECT_PATH. See README.md, "Deploy to the VPS".
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to deploy (`latest` or a commit SHA from a previous build)
+        required: true
+        default: latest
+
+permissions: {}
+
+env:
+  # Keep in sync with ARG BUN_VERSION in the Dockerfile and with ci.yml.
+  BUN_VERSION: 1.4.5
+  RUNNER_IMAGE: ghcr.io/jbalibrea1/shortener
+  MIGRATE_IMAGE: ghcr.io/jbalibrea1/shortener-migrate
+
+jobs:
+  build-push:
+    name: Build and push images
+    # Only a green CI run of a push to main in this repository (not a PR from a fork named main).
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    # Job-level, so skipped runs never take a slot; a queued build waits for the running one.
+    concurrency:
+      group: deploy-build
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Exactly the commit CI tested, not whatever main points to now.
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push runner image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runner
+          push: true
+          tags: |
+            ${{ env.RUNNER_IMAGE }}:latest
+            ${{ env.RUNNER_IMAGE }}:${{ github.event.workflow_run.head_sha }}
+          # The revision label is how the server finds the sha of its `:deployed` image.
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha }}
+          build-args: BUN_VERSION=${{ env.BUN_VERSION }}
+          # Same scopes as ci.yml, so the layers CI just built on main are reused.
+          cache-from: type=gha,scope=runner
+          cache-to: type=gha,scope=runner,mode=max
+
+      - name: Build and push migrate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          push: true
+          tags: |
+            ${{ env.MIGRATE_IMAGE }}:latest
+            ${{ env.MIGRATE_IMAGE }}:${{ github.event.workflow_run.head_sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha }}
+          build-args: BUN_VERSION=${{ env.BUN_VERSION }}
+          cache-from: type=gha,scope=migrate
+          cache-to: type=gha,scope=migrate,mode=max
+
+  deploy:
+    name: Deploy to the VPS
+    needs: build-push
+    # After a successful build, or a manual run (where build-push is skipped on purpose).
+    if: >-
+      always() &&
+      (needs.build-push.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && needs.build-push.result == 'skipped'))
+    # One deploy at a time; a queued one waits instead of killing a deploy halfway.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions: {}
+    steps:
+      - name: Check inputs and required secrets
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SSH_FINGERPRINT: ${{ secrets.VPS_SSH_FINGERPRINT }}
+          READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          PROJECT_PATH: ${{ secrets.VPS_PROJECT_PATH }}
+        run: |
+          # Without the fingerprint the SSH host key would not be verified at all.
+          for name in SSH_FINGERPRINT READ_TOKEN PROJECT_PATH; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing secret for $name in the production environment (see README)"
+              exit 1
+            fi
+          done
+          tag="${HEAD_SHA:-$INPUT_TAG}"
+          # The tag ends up in a remote shell: allow only what Docker tags can contain.
+          if ! printf '%s' "$tag" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$' || [ "$tag" = deployed ]; then
+            echo "::error::Invalid image tag: $tag"
+            exit 1
+          fi
+          echo "value=$tag" >> "$GITHUB_OUTPUT"
+          echo "Deploying tag \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pull, check migrations, recreate app and worker
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.value }}
+          GHCR_USER: ${{ github.repository_owner }}
+          GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          PROJECT_PATH: ${{ secrets.VPS_PROJECT_PATH }}
+          IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          port: ${{ secrets.VPS_PORT }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
+          command_timeout: 15m
+          envs: IMAGE_TAG,GHCR_USER,GHCR_TOKEN,PROJECT_PATH,RUNNER_IMAGE,MIGRATE_IMAGE,IMAGE_SOURCE
+          script: |
+            set -eu
+            cd "$PROJECT_PATH"
+            export SHORTENER_IMAGE="$RUNNER_IMAGE:$IMAGE_TAG"
+            export SHORTENER_MIGRATE_IMAGE="$MIGRATE_IMAGE:$IMAGE_TAG"
+            services="shortener-app worker"
+
+            # Logout is per registry: projects pulling from ghcr.io log in again in their own deploys.
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            echo "==> Pulling $SHORTENER_IMAGE and $SHORTENER_MIGRATE_IMAGE"
+            # Only our images: the third-party ones are pinned by digest in docker-compose.yml.
+            docker compose --profile migrate pull --quiet shortener-app worker migrate
+
+            # Data services: started if missing, recreated only if their config changed.
+            docker compose up -d --wait --wait-timeout 120 postgres redis
+            docker compose up -d pg-backup
+
+            # Pending migrations, with drizzle's own rule: journal entries newer than the last
+            # applied one. Read-only; a missing table (fresh database) means nothing applied.
+            applied=$(docker compose exec -T postgres sh -c \
+              'exec psql -X -q -tA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+            select to_regclass('drizzle.__drizzle_migrations') is not null as has_table \gset
+            \if :has_table
+              select count(*) || ' ' || coalesce(max(created_at), 0) from drizzle.__drizzle_migrations;
+            \else
+              select '0 0';
+            \endif
+            SQL
+            )
+            applied_rows=${applied%% *}
+            applied_last=${applied##* }
+            journal=$(docker run --rm --network none -e APPLIED_LAST="$applied_last" \
+              --entrypoint bun "$SHORTENER_MIGRATE_IMAGE" -e '
+                const { entries } = await Bun.file("src/db/drizzle/meta/_journal.json").json();
+                const last = BigInt(process.env.APPLIED_LAST ?? "0");
+                const pending = entries.filter((entry) => BigInt(entry.when) > last).length;
+                console.log(`${entries.length} ${pending}`);')
+            journal_total=${journal%% *}
+            pending=${journal##* }
+            # Anything unexpected must stop the deploy, never be read as "0 pending".
+            for value in "$applied_rows" "$applied_last" "$journal_total" "$pending"; do
+              case "$value" in
+                ''|*[!0-9]*) echo "::error::Could not determine pending migrations ($applied / $journal)"; exit 1 ;;
+              esac
+            done
+            echo "==> Migrations: $journal_total in the image, $applied_rows applied, $pending pending"
+
+            if [ "$pending" -gt 0 ]; then
+              echo "::error::$pending pending migration(s): app and worker were NOT updated."
+              echo "Apply them on the server (operator step), then re-run this workflow:"
+              echo "  cd $PROJECT_PATH"
+              echo "  docker compose exec pg-backup /backup.sh"
+              echo "  SHORTENER_MIGRATE_IMAGE=$SHORTENER_MIGRATE_IMAGE docker compose --profile migrate run --rm migrate"
+              exit 1
+            fi
+            if [ "$applied_rows" -gt "$journal_total" ]; then
+              echo "::warning::The database has $applied_rows migrations, this image knows $journal_total (rollback?)."
+            fi
+
+            # The release running now, if any: rollback target and kept by the cleanup below.
+            previous_sha=$(docker image inspect --format \
+              '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+              "$RUNNER_IMAGE:deployed" 2>/dev/null || true)
+
+            echo "==> Recreating $services"
+            # shellcheck disable=SC2086 # $services is a fixed list of service names
+            if ! docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 $services; then
+              docker compose ps
+              # shellcheck disable=SC2086
+              docker compose logs --tail 80 $services
+              if [ -n "$previous_sha" ]; then
+                echo "::error::$IMAGE_TAG is unhealthy: rolling back to the deployed release $previous_sha"
+                # shellcheck disable=SC2086
+                SHORTENER_IMAGE="$RUNNER_IMAGE:deployed" docker compose up -d --no-deps \
+                  --force-recreate --wait --wait-timeout 180 $services \
+                  || echo "::error::The rollback is unhealthy too: check the server now"
+              else
+                echo "::error::$IMAGE_TAG is unhealthy and there is no previous release to roll back to"
+              fi
+              exit 1
+            fi
+            docker compose ps
+
+            # A plain `docker compose up -d` on the server now runs exactly this release.
+            docker tag "$SHORTENER_IMAGE" "$RUNNER_IMAGE:deployed"
+            docker tag "$SHORTENER_MIGRATE_IMAGE" "$MIGRATE_IMAGE:deployed"
+            current_sha=$(docker image inspect --format \
+              '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$SHORTENER_IMAGE")
+
+            # Old tags of OUR two repositories only; :deployed, this release and the previous
+            # one stay (in-use images refuse removal anyway). No global prune.
+            for repo in "$RUNNER_IMAGE" "$MIGRATE_IMAGE"; do
+              docker image ls --format '{{.Tag}}' "$repo" | while read -r tag; do
+                case "$tag" in
+                  deployed|"$IMAGE_TAG"|"$current_sha"|"<none>") continue ;;
+                esac
+                if [ -n "$previous_sha" ] && [ "$tag" = "$previous_sha" ]; then continue; fi
+                docker image rm "$repo:$tag" >/dev/null 2>&1 || true
+              done
+            done
+            # Untagged leftovers (e.g. a re-pulled `latest`) carry no repository name: match our
+            # OCI source label instead, so other projects' images are never touched.
+            docker image ls --quiet --filter dangling=true --filter "label=org.opencontainers.image.source=$IMAGE_SOURCE" \
+              | xargs -r docker image rm >/dev/null 2>&1 || true
+            echo "==> Deployed $IMAGE_TAG ($current_sha)"
