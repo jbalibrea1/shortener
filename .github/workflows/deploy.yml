@@ -158,7 +158,6 @@ jobs:
             cd "$PROJECT_PATH"
             export SHORTENER_IMAGE="$RUNNER_IMAGE:$IMAGE_TAG"
             export SHORTENER_MIGRATE_IMAGE="$MIGRATE_IMAGE:$IMAGE_TAG"
-            services="shortener-app worker"
 
             # Logout is per registry: projects pulling from ghcr.io log in again in their own deploys.
             trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
@@ -218,17 +217,16 @@ jobs:
               '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
               "$RUNNER_IMAGE:deployed" 2>/dev/null || true)
 
-            echo "==> Recreating $services"
-            # shellcheck disable=SC2086 # $services is a fixed list of service names
-            if ! docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 $services; then
+            echo "==> Recreating shortener-app worker"
+            # Service names are literal, not a variable: the remote login shell may be zsh,
+            # which does not word-split unquoted variables.
+            if ! docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 shortener-app worker; then
               docker compose ps
-              # shellcheck disable=SC2086
-              docker compose logs --tail 80 $services
+              docker compose logs --tail 80 shortener-app worker
               if [ -n "$previous_sha" ]; then
                 echo "::error::$IMAGE_TAG is unhealthy: rolling back to the deployed release $previous_sha"
-                # shellcheck disable=SC2086
                 SHORTENER_IMAGE="$RUNNER_IMAGE:deployed" docker compose up -d --no-deps \
-                  --force-recreate --wait --wait-timeout 180 $services \
+                  --force-recreate --wait --wait-timeout 180 shortener-app worker \
                   || echo "::error::The rollback is unhealthy too: check the server now"
               else
                 echo "::error::$IMAGE_TAG is unhealthy and there is no previous release to roll back to"

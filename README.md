@@ -336,7 +336,7 @@ copy-on-write pages of the AOF rewrite fork.
    Environments -> Deployment branches: selected branches, `main`), optionally with required
    reviewers so every production deploy waits for an approval. Its secrets:
    - `GHCR_READ_TOKEN`: PAT (classic) with **only** `read:packages`, used by the server to pull.
-   - `VPS_HOST`, `VPS_PORT`, `VPS_USER` (must be able to run `docker`; POSIX shell).
+   - `VPS_HOST`, `VPS_PORT`, `VPS_USER` (must be able to run `docker`; login shell bash or zsh).
    - `VPS_SSH_KEY`: private key of a deploy key authorized for `VPS_USER`.
    - `VPS_SSH_FINGERPRINT` (required): the SHA256 fingerprint of the host key the deploy
      action negotiates. Its Go SSH client prefers ECDSA when the server has one (Ubuntu does),
