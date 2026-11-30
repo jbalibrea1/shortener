@@ -338,8 +338,10 @@ copy-on-write pages of the AOF rewrite fork.
    - `GHCR_READ_TOKEN`: PAT (classic) with **only** `read:packages`, used by the server to pull.
    - `VPS_HOST`, `VPS_PORT`, `VPS_USER` (must be able to run `docker`; POSIX shell).
    - `VPS_SSH_KEY`: private key of a deploy key authorized for `VPS_USER`.
-   - `VPS_SSH_FINGERPRINT` (required): the server's SHA256 host key fingerprint, e.g.
-     `ssh-keyscan -t ed25519 <host> | ssh-keygen -lf -` (the `SHA256:...` part).
+   - `VPS_SSH_FINGERPRINT` (required): the SHA256 fingerprint of the host key the deploy
+     action negotiates. Its Go SSH client prefers ECDSA when the server has one (Ubuntu does),
+     so use `ssh-keyscan -p <port> -t ecdsa <host> | ssh-keygen -lf -` and keep only the
+     `SHA256:...` part. A `host key fingerprint mismatch` error means the wrong key type.
    - `VPS_PROJECT_PATH`: absolute path of the directory above.
 
    Images are pushed with the workflow's own `GITHUB_TOKEN`. If the GHCR packages already exist
