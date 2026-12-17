@@ -216,7 +216,7 @@ export function PasswordCard() {
   );
 }
 
-export function DeleteAccountCard() {
+export function DeleteAccountCard({ requirePassword = true }: { requirePassword?: boolean }) {
   const [open, setOpen] = useState(false);
   const deleteAccount = useDeleteAccount();
   const {
@@ -239,11 +239,16 @@ export function DeleteAccountCard() {
     }
   };
 
-  const onSubmit = handleSubmit(({ password }) =>
-    deleteAccount.mutate(password, {
-      onSuccess: () => toast.success('Tu cuenta se ha borrado.'),
-    }),
+  const onDeleted = () => toast.success('Tu cuenta se ha borrado.');
+
+  const onSubmitWithPassword = handleSubmit(({ password }) =>
+    deleteAccount.mutate(password, { onSuccess: onDeleted }),
   );
+
+  const onSubmitWithoutPassword = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    deleteAccount.mutate(undefined, { onSuccess: onDeleted });
+  };
 
   return (
     <Card className="ring-destructive/30 dark:ring-destructive/40">
@@ -261,12 +266,17 @@ export function DeleteAccountCard() {
             <Button variant="destructive">Borrar mi cuenta</Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
-            <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+            <form
+              onSubmit={requirePassword ? onSubmitWithPassword : onSubmitWithoutPassword}
+              noValidate
+              className="flex flex-col gap-4"
+            >
               <AlertDialogHeader>
                 <AlertDialogTitle>¿Borrar tu cuenta definitivamente?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Tus enlaces dejarán de funcionar y perderás sus estadísticas. Escribe tu
-                  contraseña para confirmar.
+                  {requirePassword
+                    ? 'Tus enlaces dejarán de funcionar y perderás sus estadísticas. Escribe tu contraseña para confirmar.'
+                    : 'Tus enlaces dejarán de funcionar y perderás sus estadísticas. Esta acción no se puede deshacer.'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <FormError
@@ -276,12 +286,14 @@ export function DeleteAccountCard() {
                     : null
                 }
               />
-              <PasswordField
-                label="Contraseña"
-                autoComplete="current-password"
-                error={errors.password?.message}
-                {...register('password')}
-              />
+              {requirePassword && (
+                <PasswordField
+                  label="Contraseña"
+                  autoComplete="current-password"
+                  error={errors.password?.message}
+                  {...register('password')}
+                />
+              )}
               <AlertDialogFooter>
                 <AlertDialogCancel type="button" disabled={deleteAccount.isPending}>
                   Cancelar

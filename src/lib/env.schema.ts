@@ -21,6 +21,11 @@ export const EnvSchema = t.Object({
   TRUSTED_PROXIES: t.String({ default: '' }),
   // Single-IP header set by the edge (`cf-connecting-ip`), believed only from TRUSTED_PROXIES.
   CLIENT_IP_HEADER: t.String({ pattern: '^[A-Za-z0-9-]*$', default: '' }),
+  // Optional OAuth providers: both client ID and secret must be set together.
+  GOOGLE_CLIENT_ID: t.String({ default: '' }),
+  GOOGLE_CLIENT_SECRET: t.String({ default: '' }),
+  GITHUB_CLIENT_ID: t.String({ default: '' }),
+  GITHUB_CLIENT_SECRET: t.String({ default: '' }),
 });
 
 export type Env = Static<typeof EnvSchema>;
@@ -87,6 +92,9 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     issues.set('CLIENT_IP_HEADER', 'Requires TRUSTED_PROXIES (the proxy that sets the header)');
   }
 
+  validateOAuthPair(raw, issues, 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET');
+  validateOAuthPair(raw, issues, 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET');
+
   // Value.Check doubles as the type guard that narrows `candidate` to Env.
   if (issues.size > 0 || !Value.Check(EnvSchema, candidate)) {
     const messages = [...issues].map(([key, message]) => `${key}: ${message}`);
@@ -94,6 +102,16 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   }
 
   return candidate;
+}
+
+function validateOAuthPair(
+  raw: Record<string, string>,
+  issues: Map<string, string>,
+  idKey: EnvKey,
+  secretKey: EnvKey,
+): void {
+  if (raw[idKey] && !raw[secretKey]) issues.set(secretKey, `Requires ${idKey}`);
+  else if (raw[secretKey] && !raw[idKey]) issues.set(idKey, `Requires ${secretKey}`);
 }
 
 function isUrlWithProtocol(value: string, protocols: readonly string[]): boolean {

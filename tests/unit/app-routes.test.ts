@@ -152,3 +152,11 @@ describe('origin check', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('auth providers', () => {
+  test('GET /api/auth-providers returns 200 with empty list when no OAuth env vars are set', async () => {
+    const res = await app.handle(new Request(`${BASE}/api/auth-providers`));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ providers: [] });
+  });
+});

@@ -8,6 +8,10 @@ process.env.PUBLIC_BASE_URL = 'http://localhost:3000';
 process.env.TRUSTED_PROXIES = '10.0.0.0/8';
 process.env.CLIENT_IP_HEADER = '';
 process.env.ADMIN_EMAILS = '';
+process.env.GOOGLE_CLIENT_ID = '';
+process.env.GOOGLE_CLIENT_SECRET = '';
+process.env.GITHUB_CLIENT_ID = '';
+process.env.GITHUB_CLIENT_SECRET = '';
 
 if (suite === 'integration') {
   const databaseUrl = process.env.INTEGRATION_DATABASE_URL;

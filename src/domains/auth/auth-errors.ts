@@ -40,6 +40,7 @@ const CODE_MESSAGES: Record<string, string> = {
   YOU_CANNOT_BAN_YOURSELF: 'No puedes bloquearte a ti mismo.',
   YOU_CANNOT_REMOVE_YOURSELF: 'No puedes eliminar tu propia cuenta desde aquí.',
   SESSION_EXPIRED: 'Tu sesión ha caducado. Vuelve a iniciar sesión.',
+  FRESH_SESSION_REQUIRED: 'Por seguridad, vuelve a iniciar sesión antes de borrar tu cuenta.',
 };
 
 export function authErrorCode(error: unknown): string | null {
@@ -61,4 +62,23 @@ export function authErrorMessage(
   if (error.status === 401) return 'Tu sesión ha caducado. Vuelve a iniciar sesión.';
   if (error.status === 403) return 'No tienes permiso para hacer esto.';
   return fallback;
+}
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  access_denied: 'Has cancelado el inicio de sesión.',
+  account_not_linked: 'Ya existe una cuenta con ese email. Inicia sesión con tu contraseña.',
+  banned: 'Tu cuenta está bloqueada. Contacta con el administrador.',
+  banned_user: 'Tu cuenta está bloqueada. Contacta con el administrador.',
+  email_not_found: 'El proveedor no ha compartido un email válido para tu cuenta.',
+  state_mismatch: 'No se pudo completar el inicio de sesión. Inténtalo de nuevo.',
+  invalid_code: 'No se pudo completar el inicio de sesión. Inténtalo de nuevo.',
+  unable_to_get_user_info: 'No se pudo completar el inicio de sesión. Inténtalo de nuevo.',
+};
+
+/** Spanish message for a Better Auth OAuth callback `?error=` code. */
+export function oauthErrorMessage(code: string): string {
+  return (
+    OAUTH_ERROR_MESSAGES[code.toLowerCase()] ??
+    'No se pudo iniciar sesión con el proveedor seleccionado.'
+  );
 }

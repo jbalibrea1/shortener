@@ -40,6 +40,17 @@ describe('validateAuthSearch', () => {
     expect(validateAuthSearch({ redirect: '//evil.com' })).toEqual({});
     expect(validateAuthSearch({})).toEqual({});
   });
+
+  test('keeps a valid OAuth error code and drops invalid ones', () => {
+    expect(validateAuthSearch({ error: 'access_denied' })).toEqual({ error: 'access_denied' });
+    expect(validateAuthSearch({ redirect: '/dashboard', error: 'account_not_linked' })).toEqual({
+      redirect: '/dashboard',
+      error: 'account_not_linked',
+    });
+    expect(validateAuthSearch({ error: 'bad error!' })).toEqual({});
+    expect(validateAuthSearch({ error: 'x'.repeat(65) })).toEqual({});
+    expect(validateAuthSearch({ error: 123 })).toEqual({});
+  });
 });
 
 describe('unauthorizedRedirect', () => {
