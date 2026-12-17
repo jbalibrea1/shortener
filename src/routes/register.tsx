@@ -1,6 +1,9 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { AuthLayout, authSwitchLinkClass } from '@/components/shared/auth-layout';
+import { FormError } from '@/components/shared/form-error';
+import { oauthErrorMessage } from '@/domains/auth/auth-errors';
 import { redirectIfSignedIn, validateAuthSearch } from '@/domains/auth/auth-guards';
+import { OAuthButtons } from '@/domains/auth/oauth-buttons';
 import { RegisterForm } from '@/domains/auth/register-form';
 
 export const Route = createFileRoute('/register')({
@@ -11,7 +14,7 @@ export const Route = createFileRoute('/register')({
 });
 
 function RegisterPage() {
-  const { redirect } = Route.useSearch();
+  const { redirect, error } = Route.useSearch();
   const navigate = useNavigate();
 
   const onSuccess = () => {
@@ -32,7 +35,13 @@ function RegisterPage() {
         </>
       }
     >
-      <RegisterForm onSuccess={onSuccess} />
+      <div className="flex flex-col gap-4">
+        <FormError message={error ? oauthErrorMessage(error) : null} />
+        <div>
+          <OAuthButtons callbackURL={redirect ?? '/dashboard'} errorCallbackURL="/register" />
+          <RegisterForm onSuccess={onSuccess} />
+        </div>
+      </div>
     </AuthLayout>
   );
 }

@@ -98,6 +98,42 @@ describe('parseEnv', () => {
     expect(issues.some((issue) => issue.startsWith(`${key}:`))).toBe(true);
   });
 
+  test('OAuth provider pairs default to empty and accept complete pairs', () => {
+    const empty = parseEnv(validSource);
+    expect(empty.GOOGLE_CLIENT_ID).toBe('');
+    expect(empty.GOOGLE_CLIENT_SECRET).toBe('');
+    expect(empty.GITHUB_CLIENT_ID).toBe('');
+    expect(empty.GITHUB_CLIENT_SECRET).toBe('');
+
+    const full = parseEnv({
+      ...validSource,
+      GOOGLE_CLIENT_ID: 'google-id',
+      GOOGLE_CLIENT_SECRET: 'google-secret',
+      GITHUB_CLIENT_ID: 'github-id',
+      GITHUB_CLIENT_SECRET: 'github-secret',
+    });
+    expect(full.GOOGLE_CLIENT_ID).toBe('google-id');
+    expect(full.GITHUB_CLIENT_SECRET).toBe('github-secret');
+  });
+
+  test('rejects incomplete OAuth provider pairs without leaking values', () => {
+    const missingGoogleSecret = issuesOf({ ...validSource, GOOGLE_CLIENT_ID: 'secret-gid' });
+    expect(missingGoogleSecret.some((i) => i.startsWith('GOOGLE_CLIENT_SECRET:'))).toBe(true);
+    expect(missingGoogleSecret.join('\n')).not.toContain('secret-gid');
+
+    const missingGoogleId = issuesOf({ ...validSource, GOOGLE_CLIENT_SECRET: 'secret-gs' });
+    expect(missingGoogleId.some((i) => i.startsWith('GOOGLE_CLIENT_ID:'))).toBe(true);
+    expect(missingGoogleId.join('\n')).not.toContain('secret-gs');
+
+    const missingGithubSecret = issuesOf({ ...validSource, GITHUB_CLIENT_ID: 'secret-ghid' });
+    expect(missingGithubSecret.some((i) => i.startsWith('GITHUB_CLIENT_SECRET:'))).toBe(true);
+    expect(missingGithubSecret.join('\n')).not.toContain('secret-ghid');
+
+    const missingGithubId = issuesOf({ ...validSource, GITHUB_CLIENT_SECRET: 'secret-ghs' });
+    expect(missingGithubId.some((i) => i.startsWith('GITHUB_CLIENT_ID:'))).toBe(true);
+    expect(missingGithubId.join('\n')).not.toContain('secret-ghs');
+  });
+
   test('lists every missing required key without leaking values', () => {
     const issues = issuesOf({ BETTER_AUTH_SECRET: 'short-secret-value' });
     const keys = issues.map((issue) => issue.split(':')[0]);

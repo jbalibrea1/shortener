@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { PageHeader } from '@/components/shared/page-header';
+import { useUserAccounts } from '@/domains/auth/account.queries';
 import {
   DeleteAccountCard,
   EmailCard,
@@ -16,6 +17,8 @@ export const Route = createFileRoute('/dashboard/settings')({
 function SettingsPage() {
   const { session } = Route.useRouteContext();
   const user = useSessionUser() ?? session.user;
+  const { data: accounts } = useUserAccounts();
+  const hasPassword = accounts ? accounts.some((acc) => acc.providerId === 'credential') : true;
 
   return (
     <>
@@ -23,8 +26,8 @@ function SettingsPage() {
       <div className="flex max-w-3xl flex-col gap-6">
         <ProfileCard user={user} />
         <EmailCard user={user} />
-        <PasswordCard />
-        <DeleteAccountCard />
+        {hasPassword && <PasswordCard />}
+        <DeleteAccountCard requirePassword={hasPassword} />
       </div>
     </>
   );

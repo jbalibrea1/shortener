@@ -6,6 +6,7 @@ import { and, count, eq, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { account, session, user, verification } from '@/db/schema';
 import { adminDemotionTarget, LAST_ADMIN_MESSAGE } from '@/domains/auth/admin-guard';
+import type { OAuthProvider } from '@/domains/auth/oauth-providers.shared';
 import { ADMIN_ROLE, hasAdminRole } from '@/domains/auth/roles.shared';
 import { listUserLinkCodes } from '@/domains/links/links.api';
 import { invalidateLinkCache } from '@/domains/redirect/redirect.api';
@@ -73,6 +74,36 @@ async function assertNotLastAdmin(userId: string): Promise<void> {
   }
 }
 
+function buildSocialProviders(config: typeof env) {
+  const providers: {
+    google?: { clientId: string; clientSecret: string };
+    github?: { clientId: string; clientSecret: string };
+  } = {};
+  const enabled: OAuthProvider[] = [];
+
+  if (config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET) {
+    providers.google = {
+      clientId: config.GOOGLE_CLIENT_ID,
+      clientSecret: config.GOOGLE_CLIENT_SECRET,
+    };
+    enabled.push('google');
+  }
+
+  if (config.GITHUB_CLIENT_ID && config.GITHUB_CLIENT_SECRET) {
+    providers.github = {
+      clientId: config.GITHUB_CLIENT_ID,
+      clientSecret: config.GITHUB_CLIENT_SECRET,
+    };
+    enabled.push('github');
+  }
+
+  return { providers, enabled };
+}
+
+const { providers: socialProviders, enabled: enabledOAuthProviders } = buildSocialProviders(env);
+
+export const ENABLED_OAUTH_PROVIDERS: readonly OAuthProvider[] = enabledOAuthProviders;
+
 export const auth = betterAuth({
   appName: 'Shortener',
   baseURL: env.BETTER_AUTH_URL,
@@ -90,6 +121,7 @@ export const auth = betterAuth({
     maxPasswordLength: 72,
     autoSignIn: true,
   },
+  socialProviders,
   user: {
     // Disabled until an email sender exists: changing email without proving ownership of the
     // new address would let anyone claim any address (and with it ADMIN_EMAILS).
@@ -143,6 +175,7 @@ export const auth = betterAuth({
     max: 100,
     customRules: {
       '/sign-in/email': { window: 60, max: 10 },
+      '/sign-in/social': { window: 60, max: 20 },
       // Relaxed outside production: E2E runs sign up many users from the same address.
       '/sign-up/email': isProduction ? { window: 60 * 60, max: 10 } : { window: 60, max: 100 },
       '/change-password': { window: 60, max: 5 },

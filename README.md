@@ -102,18 +102,22 @@ bun run build                              # vite build -> dist/
 Validated at startup by `src/lib/env.ts`; the process exits listing the invalid keys (never
 their values). Bun loads `.env` automatically.
 
-| Variable             | Required | Default       | Description                                                                                                    |
-| -------------------- | -------- | ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`           | no       | `development` | `development`, `production` or `test`. Production enables secure cookies, HSTS, JSON logs and SPA serving.     |
-| `PORT`               | no       | `3000`        | HTTP port of the server.                                                                                       |
-| `DATABASE_URL`       | yes      |               | `postgres://` URL. In Docker production it is built from `POSTGRES_*`.                                         |
-| `REDIS_URL`          | yes      |               | `redis://` or `rediss://` URL.                                                                                 |
-| `BETTER_AUTH_SECRET` | yes      |               | At least 32 characters (`openssl rand -base64 32`).                                                            |
-| `BETTER_AUTH_URL`    | yes      |               | Public base URL of the app (auth callbacks).                                                                   |
-| `PUBLIC_BASE_URL`    | yes      |               | Public origin used to build short URLs; also the only origin allowed to send mutations.                        |
-| `TRUSTED_PROXIES`    | no       | empty         | Comma-separated IPs/CIDRs of reverse proxies. Only their `X-Forwarded-For` / `X-Request-Id` are believed.      |
-| `CLIENT_IP_HEADER`   | no       | empty         | Single-IP header set by the edge (`cf-connecting-ip`), believed only from `TRUSTED_PROXIES` (required).        |
-| `ADMIN_EMAILS`       | no       | empty         | Emails promoted to admin on sign-in once verified. Inert until email verification exists: use `admin:promote`. |
+| Variable               | Required | Default       | Description                                                                                                         |
+| ---------------------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`             | no       | `development` | `development`, `production` or `test`. Production enables secure cookies, HSTS, JSON logs and SPA serving.          |
+| `PORT`                 | no       | `3000`        | HTTP port of the server.                                                                                            |
+| `DATABASE_URL`         | yes      |               | `postgres://` URL. In Docker production it is built from `POSTGRES_*`.                                              |
+| `REDIS_URL`            | yes      |               | `redis://` or `rediss://` URL.                                                                                      |
+| `BETTER_AUTH_SECRET`   | yes      |               | At least 32 characters (`openssl rand -base64 32`).                                                                 |
+| `BETTER_AUTH_URL`      | yes      |               | Public base URL of the app (auth callbacks).                                                                        |
+| `PUBLIC_BASE_URL`      | yes      |               | Public origin used to build short URLs; also the only origin allowed to send mutations.                             |
+| `TRUSTED_PROXIES`      | no       | empty         | Comma-separated IPs/CIDRs of reverse proxies. Only their `X-Forwarded-For` / `X-Request-Id` are believed.           |
+| `CLIENT_IP_HEADER`     | no       | empty         | Single-IP header set by the edge (`cf-connecting-ip`), believed only from `TRUSTED_PROXIES` (required).             |
+| `ADMIN_EMAILS`         | no       | empty         | Emails promoted to admin on sign-in once verified (applies to Google/GitHub OAuth; password sign-up is unverified). |
+| `GOOGLE_CLIENT_ID`     | no       | empty         | Google OAuth client ID (requires `GOOGLE_CLIENT_SECRET`). Callback: `{BETTER_AUTH_URL}/api/auth/callback/google`.   |
+| `GOOGLE_CLIENT_SECRET` | no       | empty         | Google OAuth client secret (requires `GOOGLE_CLIENT_ID`).                                                           |
+| `GITHUB_CLIENT_ID`     | no       | empty         | GitHub OAuth client ID (requires `GITHUB_CLIENT_SECRET`). Callback: `{BETTER_AUTH_URL}/api/auth/callback/github`.   |
+| `GITHUB_CLIENT_SECRET` | no       | empty         | GitHub OAuth client secret (requires `GITHUB_CLIENT_ID`).                                                           |
 
 Production compose only (interpolated by `docker-compose.yml`): `POSTGRES_USER` (`shortener`),
 `POSTGRES_PASSWORD` (required, URL-safe), `POSTGRES_DB` (`shortener`), `DOMAIN`

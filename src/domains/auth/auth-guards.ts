@@ -42,11 +42,19 @@ export function safeRedirect(value: unknown): string | undefined {
 
 export interface AuthSearch {
   redirect?: string;
+  error?: string;
 }
 
+const OAUTH_ERROR_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
 export function validateAuthSearch(search: Record<string, unknown>): AuthSearch {
+  const result: AuthSearch = {};
   const target = safeRedirect(search.redirect);
-  return target ? { redirect: target } : {};
+  if (target) result.redirect = target;
+  if (typeof search.error === 'string' && OAUTH_ERROR_PATTERN.test(search.error)) {
+    result.error = search.error;
+  }
+  return result;
 }
 
 const AUTH_PAGES = new Set(['/login', '/register']);
