@@ -4,6 +4,9 @@ import { TagItem } from '@/domains/links/tags.schema';
 import { MAX_URL_LENGTH, URL_REJECTIONS } from '@/domains/links/url-rules.shared';
 import { SHORT_CODE_PATTERN } from '@/lib/reserved-paths';
 
+export const MAX_CLICKS_LIMIT = 1_000_000;
+const MaxClicks = t.Optional(t.Nullable(t.Integer({ minimum: 1, maximum: MAX_CLICKS_LIMIT })));
+
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 
@@ -17,6 +20,7 @@ export const CreateLinkBody = t.Object({
     t.String({ minLength: 4, maxLength: 16, pattern: `^${SHORT_CODE_PATTERN}$` }),
   ),
   expiresAt: t.Optional(t.Nullable(t.String())),
+  maxClicks: MaxClicks,
   tagIds: t.Optional(t.Array(t.String())),
 });
 
@@ -27,6 +31,7 @@ export const UpdateLinkBody = t.Object({
   title: t.Optional(t.Nullable(t.String({ maxLength: 200 }))),
   isActive: t.Optional(t.Boolean()),
   expiresAt: t.Optional(t.Nullable(t.String())),
+  maxClicks: MaxClicks,
   tagIds: t.Optional(t.Array(t.String())),
 });
 
@@ -74,6 +79,7 @@ export const LinkItem = t.Object({
   isActive: t.Boolean(),
   /** ISO 8601 */
   expiresAt: t.Nullable(t.String()),
+  maxClicks: t.Nullable(t.Integer()),
   tags: t.Array(TagItem),
   /** ISO 8601 */
   lastClickAt: t.Nullable(t.String()),

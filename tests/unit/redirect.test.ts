@@ -18,6 +18,8 @@ const LINK: LinkTarget = {
 interface SetupOptions {
   db?: Record<string, LinkTarget>;
   cacheFails?: boolean;
+  /** Redis down for the click limit only: it must fail open. */
+  limitFails?: boolean;
   /** Runs while the Postgres lookup is in flight, to interleave concurrent writers. */
   duringFind?: (store: Map<string, { value: string; ttl: number }>) => void;
 }
@@ -27,6 +29,7 @@ function setup(options: SetupOptions = {}) {
   const published: ClickEvent[] = [];
   const dbCalls: string[] = [];
   const errors: string[] = [];
+  const hits = new Map<string, number>();
 
   const deps: RedirectDeps = {
     cache: {
@@ -49,11 +52,19 @@ function setup(options: SetupOptions = {}) {
     },
     publishClick: (event) => published.push(event),
     isBot: (ua) => ua?.includes('Googlebot') ?? false,
+    // Mirrors the Lua script: counter seeded from totalClicks, `consume` false only checks.
+    claimClick: async (code, link, consume) => {
+      if (options.limitFails) return true;
+      const used = hits.get(code) ?? link.totalClicks ?? 0;
+      if (used >= (link.maxClicks ?? 0)) return false;
+      if (consume) hits.set(code, used + 1);
+      return true;
+    },
     onError: (message) => errors.push(message),
     now: () => 1_000,
   };
 
-  return { deps, store, published, dbCalls, errors };
+  return { deps, store, published, dbCalls, errors, hits };
 }
 
 const request = (code: string, userAgent: string | null = 'Mozilla/5.0') => ({
@@ -285,5 +296,53 @@ describe('redirect rate limit', () => {
       throw new Error('redis down');
     };
     expect((await handleRedirect({ ...request('abcd123'), admit }, deps)).kind).toBe('redirect');
+  });
+
+  describe('click limit', () => {
+    const limited = (maxClicks: number, totalClicks = 0): LinkTarget => ({
+      ...LINK,
+      maxClicks,
+      totalClicks,
+    });
+
+    test('a single-use link redirects once, then is gone (also from the cache)', async () => {
+      const { deps, published } = setup({ db: { abcd123: limited(1) } });
+
+      expect((await handleRedirect(request('abcd123'), deps)).kind).toBe('redirect');
+      expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'gone' });
+      expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'gone' });
+      expect(published).toHaveLength(1);
+    });
+
+    test('the counter starts from the clicks the link already has', async () => {
+      const { deps } = setup({ db: { abcd123: limited(5, 4) } });
+
+      expect((await handleRedirect(request('abcd123'), deps)).kind).toBe('redirect');
+      expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'gone' });
+    });
+
+    test('bots do not use up a click but cannot pass an exhausted link', async () => {
+      const { deps, hits, published } = setup({ db: { abcd123: limited(1) } });
+      const bot = request('abcd123', 'Googlebot/2.1');
+
+      expect((await handleRedirect(bot, deps)).kind).toBe('redirect');
+      expect(hits.get('abcd123')).toBeUndefined();
+      expect((await handleRedirect(request('abcd123'), deps)).kind).toBe('redirect');
+      expect(await handleRedirect(bot, deps)).toEqual({ kind: 'gone' });
+      expect(published).toHaveLength(1);
+    });
+
+    test('fails open when the limit store is down', async () => {
+      const { deps } = setup({ db: { abcd123: limited(1) }, limitFails: true });
+
+      expect((await handleRedirect(request('abcd123'), deps)).kind).toBe('redirect');
+      expect((await handleRedirect(request('abcd123'), deps)).kind).toBe('redirect');
+    });
+
+    test('unlimited links never call the limit store', async () => {
+      const { deps, hits } = setup({ db: { abcd123: LINK } });
+      await handleRedirect(request('abcd123'), deps);
+      expect(hits.size).toBe(0);
+    });
   });
 });

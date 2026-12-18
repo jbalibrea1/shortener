@@ -6,6 +6,7 @@ import {
   check,
   date,
   index,
+  integer,
   pgTable,
   primaryKey,
   text,
@@ -120,6 +121,8 @@ export const links = pgTable(
     lastClickAt: timestamptz(),
     isActive: boolean().default(true).notNull(),
     expiresAt: timestamptz(),
+    // Null = unlimited. Enforced on the redirect by a Redis counter, not by this column.
+    maxClicks: integer(),
     // Millisecond precision so keyset cursors built from JS Dates compare exactly.
     createdAt: timestamp({ withTimezone: true, precision: 3 }).defaultNow().notNull(),
   },

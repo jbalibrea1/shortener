@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -10,6 +11,7 @@ import {
   normalizeUrlInput,
 } from '@/domains/links/link-form.schema';
 import { type LinkItem, useCreateLink } from '@/domains/links/links.queries';
+import { parseMaxClicksInput } from '@/domains/links/max-clicks.shared';
 import { TagSelector } from '@/domains/links/tag-selector';
 import type { UrlRejection } from '@/domains/links/url-rules.shared';
 import { isApiError } from '@/lib/api-client';
@@ -60,6 +62,7 @@ export function CreateLinkForm({
 }: CreateLinkFormProps) {
   const createLink = useCreateLink();
   const [expiresLocal, setExpiresLocal] = useState('');
+  const [maxClicksText, setMaxClicksText] = useState('');
   const [tagIds, setTagIds] = useState<string[]>([]);
   const {
     register,
@@ -75,15 +78,22 @@ export function CreateLinkForm({
   const onSubmit = handleSubmit(async ({ url, customCode }) => {
     const trimmedCode = customCode?.trim();
     const expiresAt = expiresLocal ? new Date(expiresLocal).toISOString() : undefined;
+    const maxClicks = parseMaxClicksInput(maxClicksText);
+    if (maxClicks === undefined) {
+      toast.error('El límite de clics debe ser un número entero mayor que 0.');
+      return;
+    }
     try {
       const link = await createLink.mutateAsync({
         url: normalizeUrlInput(url),
         ...(trimmedCode ? { customCode: trimmedCode } : {}),
         ...(expiresAt ? { expiresAt } : {}),
+        ...(maxClicks ? { maxClicks } : {}),
         ...(tagIds.length > 0 ? { tagIds } : {}),
       });
       reset();
       setExpiresLocal('');
+      setMaxClicksText('');
       setTagIds([]);
       onCreated(link);
     } catch (error) {
@@ -189,6 +199,18 @@ export function CreateLinkForm({
               type="datetime-local"
               value={expiresLocal}
               onChange={(event) => setExpiresLocal(event.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="create-link-max-clicks">Límite de clics (opcional)</FieldLabel>
+            <Input
+              id="create-link-max-clicks"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              placeholder="Sin límite (1 = un solo uso)"
+              value={maxClicksText}
+              onChange={(event) => setMaxClicksText(event.target.value)}
             />
           </Field>
           <Field>

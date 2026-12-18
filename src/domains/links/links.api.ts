@@ -56,6 +56,7 @@ export function toLinkItem(row: Link, tagsList: TagItem[] = []): LinkItem {
     totalClicks: row.totalClicks,
     isActive: row.isActive,
     expiresAt: row.expiresAt?.toISOString() ?? null,
+    maxClicks: row.maxClicks,
     tags: tagsList,
     lastClickAt: row.lastClickAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -77,12 +78,13 @@ export type CreateLinkResult =
   | { ok: false; kind: 'invalid_url'; reason: UrlRejection }
   | { ok: false; kind: 'invalid_code' | 'code_taken' | 'auth_required' | 'invalid_expiry' };
 
-/** Creates a link for `userId` (null = anonymous). Custom codes, expiry and tags require auth. */
+/** Creates a link for `userId` (null = anonymous). Custom codes, expiry, click limit and tags require auth. */
 export async function createLink(input: {
   url: string;
   userId: string | null;
   customCode?: string;
   expiresAt?: string | null;
+  maxClicks?: number | null;
   tagIds?: string[];
 }): Promise<CreateLinkResult> {
   const check = checkDestinationUrl(input.url, { blockedHosts: OWN_HOSTS });
@@ -92,7 +94,9 @@ export async function createLink(input: {
   if (!expiry.ok) return { ok: false, kind: 'invalid_expiry' };
 
   const customCode = input.customCode?.trim();
-  const hasUserFeatures = Boolean(customCode || expiry.value || input.tagIds?.length);
+  const hasUserFeatures = Boolean(
+    customCode || expiry.value || input.maxClicks || input.tagIds?.length,
+  );
   if (hasUserFeatures && input.userId === null) return { ok: false, kind: 'auth_required' };
 
   const insertAndFinalize = async (code: string): Promise<LinkItem | null> => {
@@ -103,6 +107,7 @@ export async function createLink(input: {
         url: check.url,
         userId: input.userId,
         ...(expiry.value ? { expiresAt: expiry.value } : {}),
+        ...(input.maxClicks ? { maxClicks: input.maxClicks } : {}),
       })
       .onConflictDoNothing({ target: links.code })
       .returning();
@@ -147,6 +152,7 @@ export async function updateUserLink(
     metadataStatus?: null;
     isActive?: boolean;
     expiresAt?: Date | null;
+    maxClicks?: number | null;
   } = {};
 
   if (patch.url !== undefined) {
@@ -165,6 +171,7 @@ export async function updateUserLink(
   const expiry = parseExpiry(patch.expiresAt);
   if (!expiry.ok) return { ok: false, kind: 'invalid_expiry' };
   if (expiry.value !== undefined) updates.expiresAt = expiry.value;
+  if (patch.maxClicks !== undefined) updates.maxClicks = patch.maxClicks;
 
   // A new destination is scraped again: the previous outcome no longer applies.
   if (updates.url !== undefined && updates.title === undefined) updates.metadataStatus = null;
@@ -193,7 +200,8 @@ export async function updateUserLink(
   } else if (
     updates.url !== undefined ||
     updates.isActive === true ||
-    updates.expiresAt !== undefined
+    updates.expiresAt !== undefined ||
+    updates.maxClicks !== undefined
   ) {
     await clearLinkCache(row.code);
   }

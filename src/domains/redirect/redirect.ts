@@ -10,11 +10,19 @@ export function linkCacheKey(code: string): string {
   return `link:${code}`;
 }
 
+/** Clicks served so far for a link with a click limit (authoritative while the key exists). */
+export function linkHitsKey(code: string): string {
+  return `link:${code}:hits`;
+}
+
 export interface LinkTarget {
   id: string;
   url: string;
   isActive?: boolean;
   expiresAtMs?: number | null;
+  maxClicks?: number | null;
+  /** Seeds the hit counter when its key is missing. */
+  totalClicks?: number;
 }
 
 // Cache fills after a Postgres read use `if-absent` (SET NX): a stale read must never replace
@@ -32,6 +40,8 @@ export interface RedirectDeps {
   /** Fire-and-forget: must not throw nor be awaited by the caller. */
   publishClick(event: ClickEvent): void;
   isBot(userAgent: string | null): boolean;
+  /** Takes one click of a limited link (`consume: false` only checks); false at the limit. Fails open. */
+  claimClick(code: string, link: LinkTarget, consume: boolean): Promise<boolean>;
   onError(message: string, err: unknown): void;
   now?: () => number;
 }
@@ -61,6 +71,9 @@ export function encodeCachedLink(link: LinkTarget): string {
     id: link.id,
     url: link.url,
     ...(typeof link.expiresAtMs === 'number' ? { expiresAtMs: link.expiresAtMs } : {}),
+    ...(typeof link.maxClicks === 'number'
+      ? { maxClicks: link.maxClicks, totalClicks: link.totalClicks ?? 0 }
+      : {}),
   });
 }
 
@@ -87,7 +100,14 @@ export function decodeCachedLink(raw: string): CachedLinkEntry | undefined {
         'expiresAtMs' in parsed && typeof parsed.expiresAtMs === 'number'
           ? parsed.expiresAtMs
           : null;
-      return { status: 'active', link: { id: parsed.id, url: parsed.url, expiresAtMs } };
+      const maxClicks =
+        'maxClicks' in parsed && typeof parsed.maxClicks === 'number' ? parsed.maxClicks : null;
+      const totalClicks =
+        'totalClicks' in parsed && typeof parsed.totalClicks === 'number' ? parsed.totalClicks : 0;
+      return {
+        status: 'active',
+        link: { id: parsed.id, url: parsed.url, expiresAtMs, maxClicks, totalClicks },
+      };
     }
   } catch {
     // Fall through: a corrupt entry is just a cache miss.
@@ -180,7 +200,13 @@ export async function handleRedirect(
   if (entry.status === 'not-found') return { kind: 'not-found' };
   if (entry.status === 'gone' || isLinkGone(entry.link, nowMs)) return { kind: 'gone' };
 
-  if (!deps.isBot(request.userAgent)) {
+  const isBot = deps.isBot(request.userAgent);
+  // Bots (link previews) never use up a click, but they do not get past an exhausted limit.
+  if (entry.link.maxClicks != null && !(await deps.claimClick(request.code, entry.link, !isBot))) {
+    return { kind: 'gone' };
+  }
+
+  if (!isBot) {
     deps.publishClick({
       linkId: entry.link.id,
       ts: nowMs,
