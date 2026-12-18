@@ -1,5 +1,11 @@
 import { isPoisonError } from '@/domains/analytics/ingest';
-import { MetadataHttpError, type PageMetadata, UnsafeTargetError } from '@/domains/links/metadata';
+import type { MetadataStatus } from '@/domains/links/link-metadata.shared';
+import {
+  MetadataBlockedError,
+  MetadataHttpError,
+  type PageMetadata,
+  UnsafeTargetError,
+} from '@/domains/links/metadata';
 
 /** Stream of pending scrape jobs (fields `link_id`, `url`, `attempt`), consumed by METADATA_GROUP. */
 export const METADATA_STREAM = 'metadata';
@@ -97,7 +103,7 @@ function errorCode(err: Error): string {
 // Permanent: SSRF guard, other 4xx, invalid URLs, TLS errors. Unknown errors are retried, since
 // MAX_METADATA_ATTEMPTS bounds the cost of a wrong guess.
 export function isTransientMetadataError(err: unknown): boolean {
-  if (err instanceof UnsafeTargetError) return false;
+  if (err instanceof UnsafeTargetError || err instanceof MetadataBlockedError) return false;
   if (err instanceof MetadataHttpError) {
     return err.status === 408 || err.status === 429 || err.status >= 500;
   }
@@ -145,21 +151,35 @@ export interface MetadataJobDeps {
   linkExists(linkId: string): Promise<boolean>;
   /** Scrape with the job's own time budget. Null: the page has no usable metadata. */
   fetchMetadata(url: string): Promise<PageMetadata | null>;
-  /** Applies a non-empty patch; false when the link no longer exists. */
-  saveMetadata(linkId: string, patch: MetadataPatch): Promise<boolean>;
+  /** Applies the patch (possibly empty) and records the scrape outcome; false when the link is gone. */
+  saveMetadata(linkId: string, patch: MetadataPatch, status: MetadataStatus): Promise<boolean>;
   now(): number;
   random: () => number;
 }
 
 export type MetadataOutcome =
   | { kind: 'updated'; fields: (keyof PageMetadata)[] }
-  | { kind: 'skipped'; reason: 'link-missing' | 'no-metadata' | 'permanent-error'; error?: string }
+  | {
+      kind: 'skipped';
+      reason: 'link-missing' | 'no-metadata' | 'permanent-error' | 'blocked';
+      error?: string;
+    }
   | { kind: 'retry'; next: MetadataJob; notBefore: number; error: string }
   | { kind: 'dead'; error: string };
 
+// 401/403 mean the page exists but refuses bots, same as an explicit challenge page.
+function isBlockedError(err: unknown): boolean {
+  return (
+    err instanceof MetadataBlockedError ||
+    (err instanceof MetadataHttpError && (err.status === 401 || err.status === 403))
+  );
+}
+
 function failureOutcome(job: MetadataJob, err: unknown, deps: MetadataJobDeps): MetadataOutcome {
   const error = summarizeError(err);
-  if (!isTransientMetadataError(err)) return { kind: 'skipped', reason: 'permanent-error', error };
+  if (!isTransientMetadataError(err)) {
+    return { kind: 'skipped', reason: isBlockedError(err) ? 'blocked' : 'permanent-error', error };
+  }
   if (job.attempt >= MAX_METADATA_ATTEMPTS) return { kind: 'dead', error };
   return {
     kind: 'retry',
@@ -182,16 +202,37 @@ export async function processMetadataJob(
   try {
     metadata = await deps.fetchMetadata(job.url);
   } catch (err) {
-    return failureOutcome(job, err, deps);
+    const outcome = failureOutcome(job, err, deps);
+    // Final outcomes are recorded so the UI stops waiting; retries stay pending (null).
+    if (outcome.kind === 'skipped') {
+      const status = outcome.reason === 'blocked' ? 'blocked' : 'none';
+      return (await saveStatus(job, {}, status, deps)) ?? outcome;
+    }
+    if (outcome.kind === 'dead') return (await saveStatus(job, {}, 'none', deps)) ?? outcome;
+    return outcome;
   }
 
   const patch = metadata ? metadataPatch(metadata) : {};
   const fields = Object.keys(patch).filter((key): key is keyof PageMetadata => key in patch);
-  if (fields.length === 0) return { kind: 'skipped', reason: 'no-metadata' };
+  const status = fields.length === 0 ? 'none' : 'ok';
 
+  const failed = await saveStatus(job, patch, status, deps);
+  if (failed) return failed;
+  return fields.length === 0
+    ? { kind: 'skipped', reason: 'no-metadata' }
+    : { kind: 'updated', fields };
+}
+
+// Null when the write went through. A deleted link is a skip; a poison write is dead-lettered.
+async function saveStatus(
+  job: MetadataJob,
+  patch: MetadataPatch,
+  status: MetadataStatus,
+  deps: MetadataJobDeps,
+): Promise<MetadataOutcome | null> {
   try {
-    const saved = await deps.saveMetadata(job.linkId, patch);
-    return saved ? { kind: 'updated', fields } : { kind: 'skipped', reason: 'link-missing' };
+    const saved = await deps.saveMetadata(job.linkId, patch, status);
+    return saved ? null : { kind: 'skipped', reason: 'link-missing' };
   } catch (err) {
     if (isPoisonError(err)) return { kind: 'dead', error: summarizeError(err) };
     throw err;

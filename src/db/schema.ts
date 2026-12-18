@@ -15,6 +15,7 @@ import {
 } from 'drizzle-orm/pg-core';
 // Relative import: drizzle-kit loads this file without the `@/` path alias.
 import { LINK_DIMENSIONS } from '../domains/analytics/dimensions.shared';
+import type { MetadataStatus } from '../domains/links/link-metadata.shared';
 import { TAG_COLORS } from '../domains/links/tags.shared';
 
 // Column names come from the keys via `casing: 'snake_case'` (see src/db/index.ts).
@@ -113,6 +114,8 @@ export const links = pgTable(
     title: text(),
     description: text(),
     image: text(),
+    // Outcome of the last metadata scrape; null while pending (or never scraped).
+    metadataStatus: text().$type<MetadataStatus>(),
     totalClicks: bigint({ mode: 'number' }).default(0).notNull(),
     lastClickAt: timestamptz(),
     isActive: boolean().default(true).notNull(),

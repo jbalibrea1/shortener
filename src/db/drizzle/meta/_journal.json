@@ -22,6 +22,13 @@
       "when": 1797552678776,
       "tag": "0002_link-lifecycle-and-tags",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797611749118,
+      "tag": "0003_link-metadata-status",
+      "breakpoints": true
     }
   ]
 }

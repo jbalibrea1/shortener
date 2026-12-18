@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { MetadataHttpError, type PageMetadata, UnsafeTargetError } from '@/domains/links/metadata';
+import type { MetadataStatus } from '@/domains/links/link-metadata.shared';
+import {
+  MetadataBlockedError,
+  MetadataHttpError,
+  type PageMetadata,
+  UnsafeTargetError,
+} from '@/domains/links/metadata';
 import {
   decodeLegacyJob,
   drainLegacyQueue,
@@ -33,6 +39,7 @@ function withCode(code: string, name = 'Error'): Error {
 
 function fakeDeps(overrides: Partial<MetadataJobDeps> = {}) {
   const saved: MetadataPatch[] = [];
+  const statuses: MetadataStatus[] = [];
   const fetched: string[] = [];
   const deps: MetadataJobDeps = {
     linkExists: async () => true,
@@ -40,15 +47,16 @@ function fakeDeps(overrides: Partial<MetadataJobDeps> = {}) {
       fetched.push(url);
       return { title: 'T', description: 'D', image: 'https://example.com/i.png' };
     },
-    saveMetadata: async (_id, patch) => {
+    saveMetadata: async (_id, patch, status) => {
       saved.push(patch);
+      statuses.push(status);
       return true;
     },
     now: () => NOW,
     random: () => 0.5,
     ...overrides,
   };
-  return { deps, saved, fetched };
+  return { deps, saved, statuses, fetched };
 }
 
 describe('stream encoding', () => {
@@ -156,12 +164,13 @@ describe('metadataPatch', () => {
 
 describe('processMetadataJob', () => {
   test('stores the scraped fields', async () => {
-    const { deps, saved } = fakeDeps();
+    const { deps, saved, statuses } = fakeDeps();
     expect(await processMetadataJob(job(), deps)).toEqual({
       kind: 'updated',
       fields: ['title', 'description', 'image'],
     });
     expect(saved).toEqual([{ title: 'T', description: 'D', image: 'https://example.com/i.png' }]);
+    expect(statuses).toEqual(['ok']);
   });
 
   test('is idempotent: running it twice applies the same patch', async () => {
@@ -171,15 +180,56 @@ describe('processMetadataJob', () => {
     expect(saved[0]).toEqual(saved[1] ?? {});
   });
 
-  test('never writes when the scrape found nothing', async () => {
-    const { deps, saved } = fakeDeps({
+  test('records "none" without touching fields when the scrape found nothing', async () => {
+    const { deps, saved, statuses } = fakeDeps({
       fetchMetadata: async () => ({ title: null, description: null, image: null }),
     });
     expect(await processMetadataJob(job(), deps)).toEqual({
       kind: 'skipped',
       reason: 'no-metadata',
     });
-    expect(saved).toEqual([]);
+    expect(saved).toEqual([{}]);
+    expect(statuses).toEqual(['none']);
+  });
+
+  test('anti-bot walls and 401/403 are recorded as "blocked" and never retried', async () => {
+    for (const err of [
+      new MetadataBlockedError('bunny'),
+      new MetadataHttpError(403),
+      new MetadataHttpError(401),
+    ]) {
+      const { deps, statuses } = fakeDeps({
+        fetchMetadata: async () => {
+          throw err;
+        },
+      });
+      const outcome = await processMetadataJob(job(), deps);
+      expect(outcome).toMatchObject({ kind: 'skipped', reason: 'blocked' });
+      expect(statuses).toEqual(['blocked']);
+    }
+  });
+
+  test('other permanent failures are recorded as "none"', async () => {
+    const { deps, statuses } = fakeDeps({
+      fetchMetadata: async () => {
+        throw new MetadataHttpError(404);
+      },
+    });
+    expect(await processMetadataJob(job(), deps)).toMatchObject({
+      kind: 'skipped',
+      reason: 'permanent-error',
+    });
+    expect(statuses).toEqual(['none']);
+  });
+
+  test('retries leave the status pending', async () => {
+    const { deps, statuses } = fakeDeps({
+      fetchMetadata: async () => {
+        throw new MetadataHttpError(503);
+      },
+    });
+    expect((await processMetadataJob(job(), deps)).kind).toBe('retry');
+    expect(statuses).toEqual([]);
   });
 
   test('a page without metadata (non-HTML) is skipped', async () => {
@@ -232,7 +282,7 @@ describe('processMetadataJob', () => {
   });
 
   test(`dead-letters after ${MAX_METADATA_ATTEMPTS} attempts`, async () => {
-    const { deps } = fakeDeps({
+    const { deps, statuses } = fakeDeps({
       fetchMetadata: async () => {
         throw new DOMException('The operation timed out.', 'TimeoutError');
       },
@@ -245,6 +295,7 @@ describe('processMetadataJob', () => {
       current = outcome.kind === 'retry' ? outcome.next : null;
     }
     expect(outcomes).toEqual(['retry', 'retry', 'retry', 'retry', 'dead']);
+    expect(statuses).toEqual(['none']);
   });
 
   test('database outages propagate (entry stays pending), bad data is dead-lettered', async () => {
