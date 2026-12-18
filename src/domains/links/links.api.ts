@@ -2,7 +2,12 @@ import { and, desc, eq, ilike, or, type SQL, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { type Link, links, user } from '@/db/schema';
 import { generateLinkCode } from '@/domains/links/link-code';
-import { decodeLinkCursor, encodeLinkCursor } from '@/domains/links/link-cursor';
+import {
+  decodeClicksCursor,
+  decodeLinkCursor,
+  encodeClicksCursor,
+  encodeLinkCursor,
+} from '@/domains/links/link-cursor';
 import type {
   AdminLinkItem,
   AdminLinkPage,
@@ -81,38 +86,59 @@ function beforeCursor(rawCursor: string | undefined): SQL | undefined | null {
   return sql`(${links.createdAt}, ${links.id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
 }
 
+function beforeClicksCursor(rawCursor: string | undefined): SQL | undefined | null {
+  if (rawCursor === undefined) return undefined;
+  const cursor = decodeClicksCursor(rawCursor);
+  if (!cursor) return null;
+  return sql`(${links.totalClicks}, ${links.id}) < (${cursor.totalClicks}, ${cursor.id}::uuid)`;
+}
+
 function pageOf<T>(
   rows: T[],
   limit: number,
-  last: (row: T) => Link,
+  encode: (tail: T) => string,
 ): { items: T[]; next: string | null } {
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
   const tail = items.at(-1);
-  const next =
-    hasMore && tail
-      ? encodeLinkCursor({ createdAt: last(tail).createdAt, id: last(tail).id })
-      : null;
+  const next = hasMore && tail ? encode(tail) : null;
   return { items, next };
 }
 
-/** The user's links, newest first. Null when `cursor` is malformed. */
+/** The user's links, newest or most clicked first. Null when `cursor` is malformed. */
 export async function listUserLinks(
   userId: string,
   query: ListLinksQuery,
 ): Promise<LinkPage | null> {
-  const cursorCondition = beforeCursor(query.cursor);
+  const sort = query.sort ?? 'recent';
+  const cursorCondition =
+    sort === 'clicks' ? beforeClicksCursor(query.cursor) : beforeCursor(query.cursor);
   if (cursorCondition === null) return null;
   const limit = query.limit ?? DEFAULT_PAGE_SIZE;
+
+  const term = query.q?.trim();
+  const pattern = term ? `%${escapeLike(term)}%` : undefined;
+  const search = pattern
+    ? or(ilike(links.code, pattern), ilike(links.url, pattern), ilike(links.title, pattern))
+    : undefined;
+
+  const orderBy =
+    sort === 'clicks'
+      ? [desc(links.totalClicks), desc(links.id)]
+      : [desc(links.createdAt), desc(links.id)];
 
   const rows = await db
     .select()
     .from(links)
-    .where(and(eq(links.userId, userId), cursorCondition))
-    .orderBy(desc(links.createdAt), desc(links.id))
+    .where(and(eq(links.userId, userId), search, cursorCondition))
+    .orderBy(...orderBy)
     .limit(limit + 1);
 
-  const { items, next } = pageOf(rows, limit, (row) => row);
+  const { items, next } = pageOf(rows, limit, (tail) =>
+    sort === 'clicks'
+      ? encodeClicksCursor({ totalClicks: tail.totalClicks, id: tail.id })
+      : encodeLinkCursor({ createdAt: tail.createdAt, id: tail.id }),
+  );
   return { items: items.map(toLinkItem), nextCursor: next };
 }
 
@@ -179,7 +205,9 @@ export async function listAllLinks(query: AdminListLinksQuery): Promise<AdminLin
     .orderBy(desc(links.createdAt), desc(links.id))
     .limit(limit + 1);
 
-  const { items, next } = pageOf(rows, limit, (row) => row.link);
+  const { items, next } = pageOf(rows, limit, (row) =>
+    encodeLinkCursor({ createdAt: row.link.createdAt, id: row.link.id }),
+  );
   const mapped: AdminLinkItem[] = items.map((row) => ({
     ...toLinkItem(row.link),
     owner: row.owner,

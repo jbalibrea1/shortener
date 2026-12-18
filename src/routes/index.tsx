@@ -49,10 +49,21 @@ function LandingPage() {
           <div className="absolute inset-0 -z-10 bg-hero-glow" aria-hidden="true" />
           <div className="mx-auto flex w-full max-w-3xl flex-col items-center gap-8 px-4 pt-14 pb-16 text-center sm:gap-10 sm:pt-28 sm:pb-24">
             <div className="flex flex-col items-center gap-5">
-              <p className="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs font-medium text-muted-foreground">
-                <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
-                Gratis y sin registro
-              </p>
+              {user ? (
+                <Link
+                  to="/dashboard"
+                  className="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  Ir a tu panel
+                  <ArrowRightIcon className="size-3" aria-hidden="true" />
+                </Link>
+              ) : (
+                <p className="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs font-medium text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  Gratis y sin registro
+                </p>
+              )}
               <h1 className="max-w-2xl text-4xl font-semibold tracking-tighter text-balance sm:text-6xl">
                 Acorta y analiza tus enlaces
                 <FlipCode className="mt-1 block sm:mt-2" />

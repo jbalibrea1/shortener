@@ -16,25 +16,38 @@ import type { LinkItem } from '@/domains/links/links.queries';
 
 type CreateLinkDialogProps = {
   triggerLabel?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 };
 
-export function CreateLinkDialog({ triggerLabel = 'Nuevo enlace' }: CreateLinkDialogProps) {
-  const [open, setOpen] = useState(false);
+export function CreateLinkDialog({
+  triggerLabel = 'Nuevo enlace',
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  hideTrigger = false,
+}: CreateLinkDialogProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const [created, setCreated] = useState<LinkItem | null>(null);
 
+  const open = controlledOpen ?? uncontrolledOpen;
+
   const onOpenChange = (next: boolean) => {
-    setOpen(next);
+    if (controlledOnOpenChange) controlledOnOpenChange(next);
+    else setUncontrolledOpen(next);
     if (!next) setCreated(null);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>
-        <Button>
-          <PlusIcon aria-hidden="true" data-icon="inline-start" />
-          {triggerLabel}
-        </Button>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button>
+            <PlusIcon aria-hidden="true" data-icon="inline-start" />
+            {triggerLabel}
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{created ? 'Enlace creado' : 'Nuevo enlace'}</DialogTitle>

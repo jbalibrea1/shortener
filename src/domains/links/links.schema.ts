@@ -18,9 +18,14 @@ export type CreateLinkBody = Static<typeof CreateLinkBody>;
 const Cursor = t.String({ minLength: 1, maxLength: 200 });
 const PageSize = t.Integer({ minimum: 1, maximum: MAX_PAGE_SIZE, default: DEFAULT_PAGE_SIZE });
 
+export const LINK_SORT_OPTIONS = ['recent', 'clicks'] as const;
+export type LinkSort = (typeof LINK_SORT_OPTIONS)[number];
+
 export const ListLinksQuery = t.Object({
   cursor: t.Optional(Cursor),
   limit: t.Optional(PageSize),
+  q: t.Optional(t.String({ maxLength: 200 })),
+  sort: t.Optional(t.UnionEnum(LINK_SORT_OPTIONS)),
 });
 
 export type ListLinksQuery = Static<typeof ListLinksQuery>;

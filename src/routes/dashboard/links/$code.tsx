@@ -1,11 +1,13 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { CalendarIcon, ExternalLinkIcon, LinkIcon, MousePointerClickIcon } from 'lucide-react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { CopyButton } from '@/components/shared/copy-button';
 import { PageHeader } from '@/components/shared/page-header';
 import { QueryError } from '@/components/shared/query-error';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   Empty,
   EmptyContent,
@@ -144,6 +146,37 @@ function LinkHeader({ link }: { link: LinkItem }) {
   );
 }
 
+function LinkPreviewCard({ link }: { link: LinkItem }) {
+  const [imageFailed, setImageFailed] = useState(false);
+
+  if (!link.image && !link.description) return null;
+
+  const hostname = URL.canParse(link.url) ? new URL(link.url).hostname : link.url;
+
+  return (
+    <Card className="py-4">
+      <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        {link.image && !imageFailed && (
+          <img
+            src={link.image}
+            alt={link.title ?? hostname}
+            loading="lazy"
+            onError={() => setImageFailed(true)}
+            className="h-24 w-40 shrink-0 rounded-md border object-cover"
+          />
+        )}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">{hostname}</span>
+          {link.title && <p className="truncate font-medium">{link.title}</p>}
+          {link.description && (
+            <p className="line-clamp-2 text-sm text-muted-foreground">{link.description}</p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function LinkDetailPage() {
   const { code } = Route.useParams();
   const days = Route.useSearch({ select: (search) => search.days ?? DEFAULT_RANGE_DAYS });
@@ -167,7 +200,10 @@ function LinkDetailPage() {
       ) : linkQuery.isError ? (
         <QueryError error={linkQuery.error} onRetry={() => void linkQuery.refetch()} />
       ) : (
-        <LinkHeader link={linkQuery.data} />
+        <>
+          <LinkHeader link={linkQuery.data} />
+          <LinkPreviewCard link={linkQuery.data} />
+        </>
       )}
 
       <div className="flex flex-col gap-3 border-t pt-6 sm:flex-row sm:items-center sm:justify-between">

@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { ArrowRightIcon, Link2Icon } from 'lucide-react';
+import { ArrowRightIcon, Link2Icon, PlusIcon } from 'lucide-react';
+import { useState } from 'react';
 import { PageHeader } from '@/components/shared/page-header';
 import { QueryError } from '@/components/shared/query-error';
 import { Button } from '@/components/ui/button';
@@ -32,6 +33,7 @@ function DashboardOverviewPage() {
   const days = Route.useSearch({ select: (search) => search.days ?? DEFAULT_RANGE_DAYS });
   const navigate = Route.useNavigate();
   const overview = useQuery({ ...overviewQueryOptions(days), placeholderData: keepPreviousData });
+  const [createOpen, setCreateOpen] = useState(false);
 
   const hasNoLinks = overview.data?.links === 0;
 
@@ -42,10 +44,16 @@ function DashboardOverviewPage() {
         description="Clics de todos tus enlaces."
         actions={
           !hasNoLinks && (
-            <RangeSelect
-              value={days}
-              onChange={(next) => void navigate({ search: { days: next }, replace: true })}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <RangeSelect
+                value={days}
+                onChange={(next) => void navigate({ search: { days: next }, replace: true })}
+              />
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon aria-hidden="true" data-icon="inline-start" />
+                Nuevo enlace
+              </Button>
+            </div>
           )
         }
       />
@@ -65,7 +73,10 @@ function DashboardOverviewPage() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <CreateLinkDialog triggerLabel="Crear mi primer enlace" />
+            <Button onClick={() => setCreateOpen(true)}>
+              <PlusIcon aria-hidden="true" data-icon="inline-start" />
+              Crear mi primer enlace
+            </Button>
           </EmptyContent>
         </Empty>
       ) : (
@@ -85,6 +96,7 @@ function DashboardOverviewPage() {
           </div>
         </>
       )}
+      <CreateLinkDialog open={createOpen} onOpenChange={setCreateOpen} hideTrigger />
     </>
   );
 }
