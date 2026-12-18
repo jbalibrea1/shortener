@@ -15,6 +15,13 @@
       "when": 1795808230421,
       "tag": "0001_clicks-stream-id",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797552678776,
+      "tag": "0002_link-lifecycle-and-tags",
+      "breakpoints": true
     }
   ]
 }

@@ -26,6 +26,9 @@ export const updateLinkRoute = new Elysia()
             reason: result.reason,
           });
         }
+        if (result.kind === 'invalid_expiry') {
+          return status(400, { error: 'Invalid expiration date', code: 'INVALID_EXPIRY' });
+        }
         return status(404, { error: 'Link not found', code: 'NOT_FOUND' });
       }
       return result.link;
@@ -37,7 +40,7 @@ export const updateLinkRoute = new Elysia()
       body: UpdateLinkBody,
       response: {
         200: LinkItem,
-        400: t.Union([InvalidUrlBody, ValidationErrorBody]),
+        400: t.Union([InvalidUrlBody, ValidationErrorBody, ErrorBody]),
         401: ErrorBody,
         404: ErrorBody,
         429: ErrorBody,

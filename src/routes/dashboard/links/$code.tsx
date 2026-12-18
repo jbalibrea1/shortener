@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { CopyButton } from '@/components/shared/copy-button';
 import { PageHeader } from '@/components/shared/page-header';
 import { QueryError } from '@/components/shared/query-error';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -26,6 +27,7 @@ import { EditLinkDialog } from '@/domains/links/edit-link-dialog';
 import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
 import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import { type LinkItem, linkQueryOptions, useDeleteLink } from '@/domains/links/links.queries';
+import { TagBadge } from '@/domains/links/tag-badge';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
 import { displayShortUrl, formatDate, formatDateTime } from '@/lib/format';
@@ -71,6 +73,7 @@ function LinkHeader({ link }: { link: LinkItem }) {
   const navigate = useNavigate();
   const deleteLink = useDeleteLink();
   const awaitingTitle = useAwaitingMetadata(link);
+  const [now] = useState(() => Date.now());
 
   const onDelete = () =>
     deleteLink.mutate(link.code, {
@@ -81,10 +84,12 @@ function LinkHeader({ link }: { link: LinkItem }) {
       onError: (error) => toast.error(errorMessage(error, 'No se ha podido borrar el enlace.')),
     });
 
+  const isExpired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
+
   return (
     <PageHeader
       title={
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate font-mono">{displayShortUrl(link.shortUrl)}</span>
           <CopyButton
             value={link.shortUrl}
@@ -93,6 +98,16 @@ function LinkHeader({ link }: { link: LinkItem }) {
             size="icon-sm"
             className="text-muted-foreground"
           />
+          {!link.isActive && (
+            <Badge variant="outline" className="text-xs text-muted-foreground">
+              Pausado
+            </Badge>
+          )}
+          {isExpired && (
+            <Badge variant="destructive" className="text-xs">
+              Caducado
+            </Badge>
+          )}
         </span>
       }
       description={
@@ -117,6 +132,13 @@ function LinkHeader({ link }: { link: LinkItem }) {
               <CalendarIcon className="size-3.5" aria-hidden="true" />
               Creado el <time dateTime={link.createdAt}>{formatDate(link.createdAt)}</time>
             </span>
+            {link.expiresAt && (
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarIcon className="size-3.5" aria-hidden="true" />
+                {isExpired ? 'Caducó' : 'Caduca'} el{' '}
+                <time dateTime={link.expiresAt}>{formatDateTime(link.expiresAt)}</time>
+              </span>
+            )}
             {link.lastClickAt && (
               <span className="inline-flex items-center gap-1.5">
                 <MousePointerClickIcon className="size-3.5" aria-hidden="true" />
@@ -125,6 +147,13 @@ function LinkHeader({ link }: { link: LinkItem }) {
               </span>
             )}
           </span>
+          {link.tags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {link.tags.map((tag) => (
+                <TagBadge key={tag.id} name={tag.name} color={tag.color} />
+              ))}
+            </div>
+          )}
         </div>
       }
       actions={

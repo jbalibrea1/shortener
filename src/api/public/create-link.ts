@@ -16,6 +16,8 @@ export const createLinkRoute = new Elysia()
         url: body.url,
         userId: user?.id ?? null,
         customCode: body.customCode,
+        expiresAt: body.expiresAt,
+        tagIds: body.tagIds,
       });
       if (!result.ok) {
         if (result.kind === 'invalid_url') {
@@ -27,12 +29,15 @@ export const createLinkRoute = new Elysia()
         }
         if (result.kind === 'auth_required') {
           return status(401, {
-            error: 'Authentication required for custom aliases',
+            error: 'Authentication required',
             code: 'UNAUTHORIZED',
           });
         }
         if (result.kind === 'code_taken') {
           return status(409, { error: 'Alias already in use', code: 'CODE_TAKEN' });
+        }
+        if (result.kind === 'invalid_expiry') {
+          return status(400, { error: 'Invalid expiration date', code: 'INVALID_EXPIRY' });
         }
         return status(400, { error: 'Invalid or reserved alias', code: 'INVALID_CODE' });
       }

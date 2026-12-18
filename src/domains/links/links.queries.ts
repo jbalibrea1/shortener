@@ -13,6 +13,7 @@ import { ApiError, api } from '@/lib/api-client';
 export type UserLinksFilter = {
   q?: string;
   sort?: LinkSort;
+  tagId?: string;
 };
 
 export const linkKeys = {
@@ -27,19 +28,36 @@ const PAGE_SIZE = 20;
 // Cursor of the first page: none. Kept as '' (not null) so TanStack infers `string` page params.
 const FIRST_PAGE = '';
 
-async function createLink(input: { url: string; customCode?: string }) {
+async function createLink(input: {
+  url: string;
+  customCode?: string;
+  expiresAt?: string | null;
+  tagIds?: string[];
+}) {
   const { data, error } = await api.api.links.post({
     url: input.url,
     ...(input.customCode ? { customCode: input.customCode } : {}),
+    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    ...(input.tagIds?.length ? { tagIds: input.tagIds } : {}),
   });
   if (error) throw new ApiError(error.status, error.value);
   return data;
 }
 
-async function updateLink(input: { code: string; url?: string; title?: string | null }) {
+async function updateLink(input: {
+  code: string;
+  url?: string;
+  title?: string | null;
+  isActive?: boolean;
+  expiresAt?: string | null;
+  tagIds?: string[];
+}) {
   const { data, error } = await api.api.links({ code: input.code }).patch({
     ...(input.url !== undefined ? { url: input.url } : {}),
     ...(input.title !== undefined ? { title: input.title } : {}),
+    ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+    ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+    ...(input.tagIds !== undefined ? { tagIds: input.tagIds } : {}),
   });
   if (error) throw new ApiError(error.status, error.value);
   return data;
@@ -51,6 +69,7 @@ async function fetchLinksPage(filter: UserLinksFilter, cursor: string) {
       limit: PAGE_SIZE,
       ...(filter.q ? { q: filter.q } : {}),
       ...(filter.sort ? { sort: filter.sort } : {}),
+      ...(filter.tagId ? { tagId: filter.tagId } : {}),
       ...(cursor ? { cursor } : {}),
     },
   });

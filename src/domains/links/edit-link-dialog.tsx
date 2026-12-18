@@ -21,10 +21,19 @@ import {
   normalizeUrlInput,
 } from '@/domains/links/link-form.schema';
 import { type LinkItem, useUpdateLink } from '@/domains/links/links.queries';
+import { TagSelector } from '@/domains/links/tag-selector';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
 import { displayShortUrl } from '@/lib/format';
 import { typeboxResolver } from '@/lib/typebox-resolver';
+
+function toLocalDateTimeInput(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 type EditLinkDialogProps = {
   link: LinkItem;
@@ -42,6 +51,9 @@ export function EditLinkDialog({
   const [openState, setOpenState] = useState(false);
   const open = openProp ?? openState;
   const updateLink = useUpdateLink();
+  const [isActive, setIsActive] = useState(link.isActive);
+  const [expiresLocal, setExpiresLocal] = useState(() => toLocalDateTimeInput(link.expiresAt));
+  const [tagIds, setTagIds] = useState<string[]>(() => link.tags.map((tag) => tag.id));
 
   const {
     register,
@@ -54,11 +66,18 @@ export function EditLinkDialog({
     values: { url: link.url, title: link.title ?? '' },
   });
 
+  const syncExtraFields = () => {
+    setIsActive(link.isActive);
+    setExpiresLocal(toLocalDateTimeInput(link.expiresAt));
+    setTagIds(link.tags.map((tag) => tag.id));
+  };
+
   const setOpen = (next: boolean) => {
     if (updateLink.isPending) return;
     if (onOpenChangeProp) onOpenChangeProp(next);
     else setOpenState(next);
-    if (!next) reset({ url: link.url, title: link.title ?? '' });
+    if (next) syncExtraFields();
+    else reset({ url: link.url, title: link.title ?? '' });
   };
 
   const onSubmit = handleSubmit(async ({ url, title }) => {
@@ -67,6 +86,9 @@ export function EditLinkDialog({
         code: link.code,
         url: normalizeUrlInput(url),
         title: title.trim() || null,
+        isActive,
+        expiresAt: expiresLocal ? new Date(expiresLocal).toISOString() : null,
+        tagIds,
       });
       toast.success('Enlace actualizado');
       setOpen(false);
@@ -123,6 +145,36 @@ export function EditLinkDialog({
             />
             {errors.title && <FieldError>{errors.title.message}</FieldError>}
           </Field>
+          <Field>
+            <FieldLabel htmlFor={`edit-expires-${link.code}`}>Caducidad (opcional)</FieldLabel>
+            <div className="flex items-center gap-2">
+              <Input
+                id={`edit-expires-${link.code}`}
+                type="datetime-local"
+                value={expiresLocal}
+                onChange={(event) => setExpiresLocal(event.target.value)}
+                className="flex-1"
+              />
+              {expiresLocal && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setExpiresLocal('')}>
+                  Quitar
+                </Button>
+              )}
+            </div>
+          </Field>
+          <Field>
+            <FieldLabel>Etiquetas</FieldLabel>
+            <TagSelector selectedIds={tagIds} onChange={setTagIds} />
+          </Field>
+          <label className="flex items-center gap-2.5 text-sm">
+            <input
+              type="checkbox"
+              checked={isActive}
+              onChange={(event) => setIsActive(event.target.checked)}
+              className="size-4 rounded border-input accent-primary"
+            />
+            <span>Enlace activo (si lo desmarcas, responderá 410 hasta reactivarlo)</span>
+          </label>
           <DialogFooter>
             <Button
               type="button"

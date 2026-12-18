@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
@@ -9,6 +10,7 @@ import {
   normalizeUrlInput,
 } from '@/domains/links/link-form.schema';
 import { type LinkItem, useCreateLink } from '@/domains/links/links.queries';
+import { TagSelector } from '@/domains/links/tag-selector';
 import type { UrlRejection } from '@/domains/links/url-rules.shared';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage, isRecord } from '@/lib/errors';
@@ -57,6 +59,8 @@ export function CreateLinkForm({
   autoFocus,
 }: CreateLinkFormProps) {
   const createLink = useCreateLink();
+  const [expiresLocal, setExpiresLocal] = useState('');
+  const [tagIds, setTagIds] = useState<string[]>([]);
   const {
     register,
     handleSubmit,
@@ -70,12 +74,17 @@ export function CreateLinkForm({
 
   const onSubmit = handleSubmit(async ({ url, customCode }) => {
     const trimmedCode = customCode?.trim();
+    const expiresAt = expiresLocal ? new Date(expiresLocal).toISOString() : undefined;
     try {
       const link = await createLink.mutateAsync({
         url: normalizeUrlInput(url),
         ...(trimmedCode ? { customCode: trimmedCode } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+        ...(tagIds.length > 0 ? { tagIds } : {}),
       });
       reset();
+      setExpiresLocal('');
+      setTagIds([]);
       onCreated(link);
     } catch (error) {
       if (isApiError(error) && isRecord(error.value)) {
@@ -172,6 +181,19 @@ export function CreateLinkForm({
                 4–16 caracteres: letras, números, - o _.
               </FieldDescription>
             )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="create-link-expires">Caducidad (opcional)</FieldLabel>
+            <Input
+              id="create-link-expires"
+              type="datetime-local"
+              value={expiresLocal}
+              onChange={(event) => setExpiresLocal(event.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel>Etiquetas (opcional)</FieldLabel>
+            <TagSelector selectedIds={tagIds} onChange={setTagIds} />
           </Field>
           <Button type="submit" disabled={createLink.isPending}>
             {createLink.isPending && <Spinner data-icon="inline-start" />}

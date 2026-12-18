@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ClickEvent } from '@/domains/analytics/click-event';
 import {
+  GONE_CACHE_MARKER,
   handleRedirect,
   LINK_CACHE_TTL_SECONDS,
   type LinkTarget,
@@ -63,6 +64,40 @@ const request = (code: string, userAgent: string | null = 'Mozilla/5.0') => ({
 });
 
 describe('handleRedirect', () => {
+  test('paused link returns gone, caches gone marker, and publishes no click', async () => {
+    const { deps, store, published } = setup({
+      db: { abcd123: { ...LINK, isActive: false } },
+    });
+
+    expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'gone' });
+    expect(store.get('link:abcd123')).toEqual({
+      value: GONE_CACHE_MARKER,
+      ttl: NEGATIVE_CACHE_TTL_SECONDS,
+    });
+    expect(published).toHaveLength(0);
+  });
+
+  test('expired link returns gone and future expiry caps cache TTL', async () => {
+    const expired = setup({ db: { abcd123: { ...LINK, expiresAtMs: 500 } } });
+    expect(await handleRedirect(request('abcd123'), expired.deps)).toEqual({ kind: 'gone' });
+    expect(expired.published).toHaveLength(0);
+
+    const soon = setup({ db: { abcd123: { ...LINK, expiresAtMs: 31_000 } } });
+    expect(await handleRedirect(request('abcd123'), soon.deps)).toEqual({
+      kind: 'redirect',
+      url: LINK.url,
+    });
+    expect(soon.store.get('link:abcd123')?.ttl).toBe(30);
+  });
+
+  test('cached gone marker returns gone without hitting Postgres', async () => {
+    const { deps, store, dbCalls } = setup();
+    store.set('link:abcd123', { value: GONE_CACHE_MARKER, ttl: 60 });
+
+    expect(await handleRedirect(request('abcd123'), deps)).toEqual({ kind: 'gone' });
+    expect(dbCalls).toEqual([]);
+  });
+
   test('cache miss: reads Postgres, caches for 24h, publishes the click', async () => {
     const { deps, store, published, dbCalls } = setup({ db: { abcd123: LINK } });
 

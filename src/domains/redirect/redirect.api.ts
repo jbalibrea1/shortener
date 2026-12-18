@@ -9,6 +9,7 @@ import {
   toStreamFields,
 } from '@/domains/analytics/click-event';
 import {
+  GONE_CACHE_MARKER,
   type LinkTarget,
   linkCacheKey,
   NEGATIVE_CACHE_MARKER,
@@ -30,11 +31,22 @@ let pendingPublishes = 0;
 
 async function findLinkTarget(code: string): Promise<LinkTarget | null> {
   const [row] = await db
-    .select({ id: links.id, url: links.url })
+    .select({
+      id: links.id,
+      url: links.url,
+      isActive: links.isActive,
+      expiresAt: links.expiresAt,
+    })
     .from(links)
     .where(eq(links.code, code))
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+  return {
+    id: row.id,
+    url: row.url,
+    isActive: row.isActive,
+    expiresAtMs: row.expiresAt?.getTime() ?? null,
+  };
 }
 
 function publishClick(event: ClickEvent): void {
@@ -96,7 +108,16 @@ export async function invalidateLinkCache(codes: readonly string[]): Promise<voi
   }
 }
 
-/** Called after creating a link, in case its code was probed (and negative-cached) before. */
+/** Called when pausing a link so cached redirects stop immediately. */
+export async function markLinkGoneCache(code: string): Promise<void> {
+  try {
+    await redis.set(linkCacheKey(code), GONE_CACHE_MARKER, 'EX', NEGATIVE_CACHE_TTL_SECONDS);
+  } catch (err) {
+    log.error('Failed to mark link gone in cache', { err });
+  }
+}
+
+/** Called after creating or reactivating a link, in case its code was negative/gone-cached. */
 export async function clearLinkCache(code: string): Promise<void> {
   try {
     await redis.del(linkCacheKey(code));
