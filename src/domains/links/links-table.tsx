@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
+import { LinkFavicon, PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import type { LinkItem } from '@/domains/links/links.queries';
 import { TagBadge } from '@/domains/links/tag-badge';
 import { displayHost, displayShortUrl, formatDate, formatNumber } from '@/lib/format';
@@ -65,7 +65,10 @@ function Destination({ link }: { link: LinkItem }) {
       {awaitingTitle ? (
         <PendingTitle className="text-sm" />
       ) : (
-        <span className="truncate text-sm">{link.title ?? displayHost(link.url)}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <LinkFavicon url={link.url} />
+          <span className="truncate text-sm">{link.title ?? displayHost(link.url)}</span>
+        </span>
       )}
       <a
         href={link.url}

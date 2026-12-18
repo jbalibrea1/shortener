@@ -19,6 +19,7 @@ import type {
 } from '@/domains/links/links.schema';
 import { DEFAULT_PAGE_SIZE } from '@/domains/links/links.schema';
 import { fetchPageMetadata } from '@/domains/links/metadata';
+import type { MetadataStatus } from '@/domains/links/link-metadata.shared';
 import type { MetadataJobDeps, MetadataPatch } from '@/domains/links/metadata-job';
 import { enqueueMetadataJob } from '@/domains/links/metadata-queue.api';
 import { getTagsForLinkIds, setLinkTags } from '@/domains/links/tags.api';
@@ -51,6 +52,7 @@ export function toLinkItem(row: Link, tagsList: TagItem[] = []): LinkItem {
     title: row.title,
     description: row.description,
     image: row.image,
+    metadataStatus: row.metadataStatus,
     totalClicks: row.totalClicks,
     isActive: row.isActive,
     expiresAt: row.expiresAt?.toISOString() ?? null,
@@ -142,6 +144,7 @@ export async function updateUserLink(
   const updates: {
     url?: string;
     title?: string | null;
+    metadataStatus?: null;
     isActive?: boolean;
     expiresAt?: Date | null;
   } = {};
@@ -162,6 +165,9 @@ export async function updateUserLink(
   const expiry = parseExpiry(patch.expiresAt);
   if (!expiry.ok) return { ok: false, kind: 'invalid_expiry' };
   if (expiry.value !== undefined) updates.expiresAt = expiry.value;
+
+  // A new destination is scraped again: the previous outcome no longer applies.
+  if (updates.url !== undefined && updates.title === undefined) updates.metadataStatus = null;
 
   const hasFieldUpdates = Object.keys(updates).length > 0;
   let row: Link | undefined;
@@ -368,11 +374,22 @@ async function linkExists(linkId: string): Promise<boolean> {
   return row !== undefined;
 }
 
-/** Sets only the fields in `patch` (never nulls one out); false when the link is gone. */
-async function saveLinkMetadata(linkId: string, patch: MetadataPatch): Promise<boolean> {
+// Sets only the fields in `patch` plus the outcome; false when the link is gone. A failed
+// re-scrape never downgrades an 'ok' link.
+async function saveLinkMetadata(
+  linkId: string,
+  patch: MetadataPatch,
+  status: MetadataStatus,
+): Promise<boolean> {
   const updated = await db
     .update(links)
-    .set(patch)
+    .set({
+      ...patch,
+      metadataStatus:
+        status === 'ok'
+          ? status
+          : sql`CASE WHEN ${links.metadataStatus} = 'ok' THEN 'ok' ELSE ${status} END`,
+    })
     .where(eq(links.id, linkId))
     .returning({ id: links.id });
   return updated.length > 0;

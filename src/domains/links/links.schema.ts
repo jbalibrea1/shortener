@@ -1,4 +1,5 @@
 import { type Static, t } from 'elysia';
+import { METADATA_STATUSES } from '@/domains/links/link-metadata.shared';
 import { TagItem } from '@/domains/links/tags.schema';
 import { MAX_URL_LENGTH, URL_REJECTIONS } from '@/domains/links/url-rules.shared';
 import { SHORT_CODE_PATTERN } from '@/lib/reserved-paths';
@@ -68,6 +69,7 @@ export const LinkItem = t.Object({
   title: t.Nullable(t.String()),
   description: t.Nullable(t.String()),
   image: t.Nullable(t.String()),
+  metadataStatus: t.Nullable(t.UnionEnum([...METADATA_STATUSES])),
   totalClicks: t.Number(),
   isActive: t.Boolean(),
   /** ISO 8601 */

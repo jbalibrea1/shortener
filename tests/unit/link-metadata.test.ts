@@ -13,6 +13,17 @@ function link(ageMs: number, title: string | null = null) {
   return { title, createdAt: new Date(NOW - ageMs).toISOString() };
 }
 
+describe('metadataStatus', () => {
+  test('a finished scrape stops the wait even without a title', () => {
+    const fresh = link(3_000);
+    expect(isAwaitingMetadata({ ...fresh, metadataStatus: null }, NOW)).toBe(true);
+    for (const metadataStatus of ['ok', 'none', 'blocked'] as const) {
+      expect(isAwaitingMetadata({ ...fresh, metadataStatus }, NOW)).toBe(false);
+      expect(shouldPollForMetadata([{ ...fresh, metadataStatus }], NOW)).toBe(false);
+    }
+  });
+});
+
 describe('shouldPollForMetadata', () => {
   test('polls while a recent link has no title', () => {
     expect(shouldPollForMetadata([link(5_000, 'Old'), link(3_000)], NOW)).toBe(true);

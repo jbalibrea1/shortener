@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import {
   decodeHtmlEntities,
+  detectChallenge,
   fetchPageMetadata,
+  MetadataBlockedError,
   type MetadataFetch,
   MetadataHttpError,
   parseHtmlMetadata,
@@ -154,6 +156,50 @@ describe('fetchPageMetadata (SSRF guards)', () => {
     await expect(promise).rejects.toBeInstanceOf(MetadataHttpError);
   });
 
+  test('a bot wall (403 + Bunny Shield / Cloudflare headers) throws MetadataBlockedError', async () => {
+    const wall = (headers: Record<string, string>) => () =>
+      new Response('<title>Establishing a secure connection ...</title>', {
+        status: 403,
+        headers: { 'content-type': 'text/html', ...headers },
+      });
+    for (const [headers, provider] of [
+      [{ server: 'BunnyCDN-ES1-1446' }, 'bunny'],
+      [{ 'set-cookie': 'bunny_shield_id_1=abc; path=/' }, 'bunny'],
+      [{ 'cf-mitigated': 'challenge' }, 'cloudflare'],
+      [{ server: 'cloudflare' }, 'cloudflare'],
+    ] as const) {
+      const promise = fetchPageMetadata('https://example.com/', {
+        resolveHost: publicDns,
+        fetch: fakeFetch({ 'https://example.com/': wall(headers) }),
+      });
+      await expect(promise).rejects.toBeInstanceOf(MetadataBlockedError);
+      await expect(promise).rejects.toMatchObject({ provider });
+    }
+  });
+
+  test('a challenge page served with 200 is not stored as metadata', async () => {
+    const promise = fetchPageMetadata('https://example.com/', {
+      resolveHost: publicDns,
+      fetch: fakeFetch({
+        'https://example.com/': () => html('<title>Just a moment...</title>'),
+      }),
+    });
+    await expect(promise).rejects.toBeInstanceOf(MetadataBlockedError);
+  });
+
+  test('a plain 403 or a Cloudflare 5xx stays a MetadataHttpError', async () => {
+    for (const [status, headers] of [
+      [403, {}],
+      [503, { server: 'cloudflare' }],
+    ] as const) {
+      const promise = fetchPageMetadata('https://example.com/', {
+        resolveHost: publicDns,
+        fetch: fakeFetch({ 'https://example.com/': () => new Response('x', { status, headers }) }),
+      });
+      await expect(promise).rejects.toBeInstanceOf(MetadataHttpError);
+    }
+  });
+
   test('reads at most 1 MB of a streamed body', async () => {
     const result = await fetchPageMetadata('https://example.com/', {
       resolveHost: publicDns,
@@ -205,5 +251,32 @@ describe('pinRequest (DNS rebinding)', () => {
     expect(calls).toEqual([
       { url: 'https://93.184.216.34/', host: 'example.com', serverName: 'example.com' },
     ]);
+  });
+});
+
+describe('detectChallenge', () => {
+  const headers = (init: Record<string, string>) => new Headers(init);
+
+  test('recognises known challenge titles', () => {
+    for (const title of [
+      'Just a moment...',
+      'Attention Required! | Cloudflare',
+      'Establishing a secure connection ...',
+      'DDoS-Guard',
+      'Access denied',
+    ]) {
+      expect(detectChallenge({ status: 200, headers: headers({}) }, title)).toBe('challenge-page');
+    }
+  });
+
+  test('does not flag ordinary titles', () => {
+    for (const title of ['Access denied policies explained', 'A moment in time', null]) {
+      expect(detectChallenge({ status: 200, headers: headers({}) }, title)).toBeNull();
+    }
+  });
+
+  test('Bunny cookies on a healthy response are not a challenge', () => {
+    const response = { status: 200, headers: headers({ 'set-cookie': 'bunny_shield=; path=/' }) };
+    expect(detectChallenge(response, 'Home')).toBeNull();
   });
 });

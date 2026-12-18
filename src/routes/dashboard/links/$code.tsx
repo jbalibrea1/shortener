@@ -25,12 +25,12 @@ import { RangeSelect } from '@/domains/analytics/range-select';
 import { DeleteLinkButton } from '@/domains/links/delete-link-button';
 import { EditLinkDialog } from '@/domains/links/edit-link-dialog';
 import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
-import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
+import { LinkFavicon, PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import { type LinkItem, linkQueryOptions, useDeleteLink } from '@/domains/links/links.queries';
 import { TagBadge } from '@/domains/links/tag-badge';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
-import { displayShortUrl, formatDate, formatDateTime } from '@/lib/format';
+import { displayHost, displayShortUrl, formatDate, formatDateTime } from '@/lib/format';
 
 export const Route = createFileRoute('/dashboard/links/$code')({
   validateSearch: validateRangeSearch,
@@ -74,6 +74,7 @@ function LinkHeader({ link }: { link: LinkItem }) {
   const deleteLink = useDeleteLink();
   const awaitingTitle = useAwaitingMetadata(link);
   const [now] = useState(() => Date.now());
+  const [editOpen, setEditOpen] = useState(false);
 
   const onDelete = () =>
     deleteLink.mutate(link.code, {
@@ -114,8 +115,28 @@ function LinkHeader({ link }: { link: LinkItem }) {
         <div className="flex min-w-0 flex-col gap-1.5">
           {awaitingTitle ? (
             <PendingTitle className="font-medium" />
+          ) : link.title ? (
+            <span className="flex min-w-0 items-center gap-2">
+              <LinkFavicon url={link.url} />
+              <span className="truncate font-medium text-foreground">{link.title}</span>
+            </span>
           ) : (
-            link.title && <span className="truncate font-medium text-foreground">{link.title}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+              <LinkFavicon url={link.url} />
+              <span className="truncate font-medium text-foreground">{displayHost(link.url)}</span>
+              {link.metadataStatus === 'blocked' && (
+                <span className="text-xs">
+                  Esta web bloquea las vistas previas automáticas.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setEditOpen(true)}
+                    className="underline underline-offset-4 hover:text-foreground"
+                  >
+                    Añadir título
+                  </button>
+                </span>
+              )}
+            </span>
           )}
           <a
             href={link.url}
@@ -158,7 +179,7 @@ function LinkHeader({ link }: { link: LinkItem }) {
       }
       actions={
         <>
-          <EditLinkDialog link={link} showTrigger />
+          <EditLinkDialog link={link} open={editOpen} onOpenChange={setEditOpen} showTrigger />
           <LinkQrDialog shortUrl={link.shortUrl} code={link.code} showLabel />
           <Button variant="outline" asChild>
             <a href={link.shortUrl} target="_blank" rel="noopener noreferrer">

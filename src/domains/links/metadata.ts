@@ -44,6 +44,49 @@ export class MetadataHttpError extends Error {
   }
 }
 
+/** The site answered with an anti-bot challenge (Cloudflare, Bunny Shield...): no JS, no preview. */
+export class MetadataBlockedError extends Error {
+  override readonly name = 'MetadataBlockedError';
+  readonly provider: string;
+
+  constructor(provider: string) {
+    super(`Blocked by anti-bot challenge (${provider})`);
+    this.provider = provider;
+  }
+}
+
+const CHALLENGE_TITLE =
+  /^\s*(just a moment|attention required|checking your browser|establishing a secure connection|ddos-guard|access denied\s*$)/i;
+const CHALLENGE_SERVERS: readonly [needle: string, provider: string][] = [
+  ['bunnycdn', 'bunny'],
+  ['cloudflare', 'cloudflare'],
+  ['ddos-guard', 'ddos-guard'],
+];
+
+// Bot walls need a real browser (JS proof-of-work), so no header passes them: we only recognise
+// them, to never store "Just a moment..." as a title. Null for normal pages and plain HTTP errors.
+export function detectChallenge(
+  response: { status: number; headers: Headers },
+  title: string | null,
+): string | null {
+  const { status, headers } = response;
+  if (headers.get('cf-mitigated')?.toLowerCase() === 'challenge') return 'cloudflare';
+
+  if (status >= 400) {
+    if (headers.has('x-datadome') || headers.has('x-datadome-cid')) return 'datadome';
+    if ((headers.get('set-cookie') ?? '').toLowerCase().includes('bunny_shield')) return 'bunny';
+    // A bare 403 from these CDNs is almost always their bot wall; their 5xx pages are not.
+    if (status === 401 || status === 403) {
+      const server = (headers.get('server') ?? '').toLowerCase();
+      for (const [needle, provider] of CHALLENGE_SERVERS) {
+        if (server.includes(needle)) return provider;
+      }
+    }
+  }
+
+  return title !== null && CHALLENGE_TITLE.test(title) ? 'challenge-page' : null;
+}
+
 function parseRetryAfter(value: string | null): number | null {
   if (!value || !/^\s*\d+\s*$/.test(value)) return null;
   return Number(value);
@@ -152,6 +195,8 @@ export async function fetchPageMetadata(
 
     if (!response.ok) {
       await response.body?.cancel();
+      const provider = detectChallenge(response, null);
+      if (provider) throw new MetadataBlockedError(provider);
       throw new MetadataHttpError(
         response.status,
         parseRetryAfter(response.headers.get('retry-after')),
@@ -167,7 +212,10 @@ export async function fetchPageMetadata(
     }
 
     const html = await readCapped(response.body, MAX_BODY_BYTES);
-    return parseHtmlMetadata(html, url);
+    const metadata = await parseHtmlMetadata(html, url);
+    const provider = detectChallenge(response, metadata.title);
+    if (provider) throw new MetadataBlockedError(provider);
+    return metadata;
   }
 
   return null;
