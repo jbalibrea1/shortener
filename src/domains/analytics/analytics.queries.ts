@@ -29,9 +29,11 @@ async function fetchLinkAnalytics(code: string, days: RangeDays) {
 export type Overview = Awaited<ReturnType<typeof fetchOverview>>;
 export type LinkAnalytics = Awaited<ReturnType<typeof fetchLinkAnalytics>>;
 /** Fields shared by the overview and per-link analytics (what the widgets render). */
-export type AnalyticsSummary = Omit<Overview, 'links'>;
+export type AnalyticsSummary = Omit<Overview, 'links' | 'topLinks'>;
 export type TopBreakdown = AnalyticsSummary['top'];
 export type DailyPoint = AnalyticsSummary['series'][number];
+export type HourlyPoint = AnalyticsSummary['hourly'][number];
+export type TopLinkEntry = Overview['topLinks'][number];
 
 export function overviewQueryOptions(days: RangeDays) {
   return queryOptions({

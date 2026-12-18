@@ -16,13 +16,32 @@ export const DailyPoint = t.Object({
   /** UTC day, YYYY-MM-DD */
   day: t.String(),
   clicks: t.Number(),
+  uniqueVisitors: t.Number(),
 });
 
 export type DailyPoint = Static<typeof DailyPoint>;
 
+export const HourlyPoint = t.Object({
+  /** UTC hour, 0..23 */
+  hour: t.Number(),
+  clicks: t.Number(),
+});
+
+export type HourlyPoint = Static<typeof HourlyPoint>;
+
 export const TopEntry = t.Object({ value: t.String(), clicks: t.Number() });
 
 export type TopEntry = Static<typeof TopEntry>;
+
+export const TopLinkEntry = t.Object({
+  code: t.String(),
+  shortUrl: t.String(),
+  title: t.Nullable(t.String()),
+  url: t.String(),
+  clicks: t.Number(),
+});
+
+export type TopLinkEntry = Static<typeof TopLinkEntry>;
 
 /** Keys mirror LINK_DIMENSIONS (dimensions.shared.ts). */
 export const TopBreakdown = t.Object({
@@ -51,6 +70,9 @@ const AnalyticsSummaryFields = {
   trend: t.Nullable(t.Number()),
   /** One point per day in the range, zero-filled, oldest first. */
   series: t.Array(DailyPoint),
+  uniqueVisitors: t.Number(),
+  hourly: t.Array(HourlyPoint),
+  topCities: t.Array(TopEntry),
   top: TopBreakdown,
   allTimeClicks: t.Number(),
 };
@@ -58,6 +80,7 @@ const AnalyticsSummaryFields = {
 export const OverviewResponse = t.Object({
   ...AnalyticsSummaryFields,
   links: t.Number(),
+  topLinks: t.Array(TopLinkEntry),
 });
 
 export type OverviewResponse = Static<typeof OverviewResponse>;

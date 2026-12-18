@@ -1,11 +1,14 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { CalendarIcon, ExternalLinkIcon, LinkIcon, MousePointerClickIcon } from 'lucide-react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { CopyButton } from '@/components/shared/copy-button';
 import { PageHeader } from '@/components/shared/page-header';
 import { QueryError } from '@/components/shared/query-error';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   Empty,
   EmptyContent,
@@ -20,9 +23,11 @@ import { DEFAULT_RANGE_DAYS, validateRangeSearch } from '@/domains/analytics/ana
 import { AnalyticsSummary, AnalyticsSummarySkeleton } from '@/domains/analytics/analytics-summary';
 import { RangeSelect } from '@/domains/analytics/range-select';
 import { DeleteLinkButton } from '@/domains/links/delete-link-button';
+import { EditLinkDialog } from '@/domains/links/edit-link-dialog';
 import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
 import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import { type LinkItem, linkQueryOptions, useDeleteLink } from '@/domains/links/links.queries';
+import { TagBadge } from '@/domains/links/tag-badge';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
 import { displayShortUrl, formatDate, formatDateTime } from '@/lib/format';
@@ -68,6 +73,7 @@ function LinkHeader({ link }: { link: LinkItem }) {
   const navigate = useNavigate();
   const deleteLink = useDeleteLink();
   const awaitingTitle = useAwaitingMetadata(link);
+  const [now] = useState(() => Date.now());
 
   const onDelete = () =>
     deleteLink.mutate(link.code, {
@@ -78,10 +84,12 @@ function LinkHeader({ link }: { link: LinkItem }) {
       onError: (error) => toast.error(errorMessage(error, 'No se ha podido borrar el enlace.')),
     });
 
+  const isExpired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
+
   return (
     <PageHeader
       title={
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate font-mono">{displayShortUrl(link.shortUrl)}</span>
           <CopyButton
             value={link.shortUrl}
@@ -90,6 +98,16 @@ function LinkHeader({ link }: { link: LinkItem }) {
             size="icon-sm"
             className="text-muted-foreground"
           />
+          {!link.isActive && (
+            <Badge variant="outline" className="text-xs text-muted-foreground">
+              Pausado
+            </Badge>
+          )}
+          {isExpired && (
+            <Badge variant="destructive" className="text-xs">
+              Caducado
+            </Badge>
+          )}
         </span>
       }
       description={
@@ -114,6 +132,13 @@ function LinkHeader({ link }: { link: LinkItem }) {
               <CalendarIcon className="size-3.5" aria-hidden="true" />
               Creado el <time dateTime={link.createdAt}>{formatDate(link.createdAt)}</time>
             </span>
+            {link.expiresAt && (
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarIcon className="size-3.5" aria-hidden="true" />
+                {isExpired ? 'Caducó' : 'Caduca'} el{' '}
+                <time dateTime={link.expiresAt}>{formatDateTime(link.expiresAt)}</time>
+              </span>
+            )}
             {link.lastClickAt && (
               <span className="inline-flex items-center gap-1.5">
                 <MousePointerClickIcon className="size-3.5" aria-hidden="true" />
@@ -122,10 +147,18 @@ function LinkHeader({ link }: { link: LinkItem }) {
               </span>
             )}
           </span>
+          {link.tags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {link.tags.map((tag) => (
+                <TagBadge key={tag.id} name={tag.name} color={tag.color} />
+              ))}
+            </div>
+          )}
         </div>
       }
       actions={
         <>
+          <EditLinkDialog link={link} showTrigger />
           <LinkQrDialog shortUrl={link.shortUrl} code={link.code} showLabel />
           <Button variant="outline" asChild>
             <a href={link.shortUrl} target="_blank" rel="noopener noreferrer">
@@ -141,6 +174,37 @@ function LinkHeader({ link }: { link: LinkItem }) {
         </>
       }
     />
+  );
+}
+
+function LinkPreviewCard({ link }: { link: LinkItem }) {
+  const [imageFailed, setImageFailed] = useState(false);
+
+  if (!link.image && !link.description) return null;
+
+  const hostname = URL.canParse(link.url) ? new URL(link.url).hostname : link.url;
+
+  return (
+    <Card className="py-4">
+      <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        {link.image && !imageFailed && (
+          <img
+            src={link.image}
+            alt={link.title ?? hostname}
+            loading="lazy"
+            onError={() => setImageFailed(true)}
+            className="h-24 w-40 shrink-0 rounded-md border object-cover"
+          />
+        )}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">{hostname}</span>
+          {link.title && <p className="truncate font-medium">{link.title}</p>}
+          {link.description && (
+            <p className="line-clamp-2 text-sm text-muted-foreground">{link.description}</p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -167,7 +231,10 @@ function LinkDetailPage() {
       ) : linkQuery.isError ? (
         <QueryError error={linkQuery.error} onRetry={() => void linkQuery.refetch()} />
       ) : (
-        <LinkHeader link={linkQuery.data} />
+        <>
+          <LinkHeader link={linkQuery.data} />
+          <LinkPreviewCard link={linkQuery.data} />
+        </>
       )}
 
       <div className="flex flex-col gap-3 border-t pt-6 sm:flex-row sm:items-center sm:justify-between">
@@ -185,7 +252,11 @@ function LinkDetailPage() {
           <QueryError error={analytics.error} onRetry={() => void analytics.refetch()} />
         )
       ) : (
-        <AnalyticsSummary data={analytics.data} isRefreshing={analytics.isPlaceholderData} />
+        <AnalyticsSummary
+          data={analytics.data}
+          exportFilename={`enlace-${code}-${days}d.csv`}
+          isRefreshing={analytics.isPlaceholderData}
+        />
       )}
     </>
   );

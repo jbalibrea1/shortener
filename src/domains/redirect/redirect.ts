@@ -4,6 +4,7 @@ import { isValidLinkCode } from '@/domains/links/link-code';
 export const LINK_CACHE_TTL_SECONDS = 24 * 60 * 60;
 export const NEGATIVE_CACHE_TTL_SECONDS = 60;
 export const NEGATIVE_CACHE_MARKER = '__none__';
+export const GONE_CACHE_MARKER = '__gone__';
 
 export function linkCacheKey(code: string): string {
   return `link:${code}`;
@@ -12,6 +13,8 @@ export function linkCacheKey(code: string): string {
 export interface LinkTarget {
   id: string;
   url: string;
+  isActive?: boolean;
+  expiresAtMs?: number | null;
 }
 
 // Cache fills after a Postgres read use `if-absent` (SET NX): a stale read must never replace
@@ -48,17 +51,28 @@ export interface RedirectRequest {
 export type RedirectOutcome =
   | { kind: 'redirect'; url: string }
   | { kind: 'not-found' }
+  | { kind: 'gone' }
   | { kind: 'rate-limited'; retryAfterSec: number }
   /** Not shaped like a short code (or reserved): belongs to the SPA. */
   | { kind: 'not-a-code' };
 
 export function encodeCachedLink(link: LinkTarget): string {
-  return JSON.stringify({ id: link.id, url: link.url });
+  return JSON.stringify({
+    id: link.id,
+    url: link.url,
+    ...(typeof link.expiresAtMs === 'number' ? { expiresAtMs: link.expiresAtMs } : {}),
+  });
 }
 
-/** Cached value -> target, `null` for a cached miss, `undefined` if unusable (treated as a miss). */
-export function decodeCachedLink(raw: string): LinkTarget | null | undefined {
-  if (raw === NEGATIVE_CACHE_MARKER) return null;
+export type CachedLinkEntry =
+  | { status: 'active'; link: LinkTarget }
+  | { status: 'not-found' }
+  | { status: 'gone' };
+
+/** Cached value -> entry, or `undefined` if unusable (treated as a miss). */
+export function decodeCachedLink(raw: string): CachedLinkEntry | undefined {
+  if (raw === NEGATIVE_CACHE_MARKER) return { status: 'not-found' };
+  if (raw === GONE_CACHE_MARKER) return { status: 'gone' };
   try {
     const parsed: unknown = JSON.parse(raw);
     if (
@@ -69,7 +83,11 @@ export function decodeCachedLink(raw: string): LinkTarget | null | undefined {
       typeof parsed.id === 'string' &&
       typeof parsed.url === 'string'
     ) {
-      return { id: parsed.id, url: parsed.url };
+      const expiresAtMs =
+        'expiresAtMs' in parsed && typeof parsed.expiresAtMs === 'number'
+          ? parsed.expiresAtMs
+          : null;
+      return { status: 'active', link: { id: parsed.id, url: parsed.url, expiresAtMs } };
     }
   } catch {
     // Fall through: a corrupt entry is just a cache miss.
@@ -78,8 +96,7 @@ export function decodeCachedLink(raw: string): LinkTarget | null | undefined {
 }
 
 type CacheRead =
-  /** Usable entry: a target, or null for a cached miss. */
-  | { hit: true; link: LinkTarget | null }
+  | { hit: true; entry: CachedLinkEntry }
   /** Nothing usable: look it up in Postgres and fill with `mode`. */
   | { hit: false; mode: CacheWriteMode };
 
@@ -89,7 +106,7 @@ async function readCachedLink(key: string, deps: RedirectDeps): Promise<CacheRea
     const cached = await deps.cache.get(key);
     if (cached === null) return { hit: false, mode: 'if-absent' };
     const decoded = decodeCachedLink(cached);
-    if (decoded !== undefined) return { hit: true, link: decoded };
+    if (decoded !== undefined) return { hit: true, entry: decoded };
     // A corrupt entry would block every SET NX until it expires, so that one is replaced.
     return { hit: false, mode: 'overwrite' };
   } catch (err) {
@@ -98,19 +115,44 @@ async function readCachedLink(key: string, deps: RedirectDeps): Promise<CacheRea
   }
 }
 
+function isLinkGone(link: LinkTarget, nowMs: number): boolean {
+  if (link.isActive === false) return true;
+  return link.expiresAtMs != null && link.expiresAtMs <= nowMs;
+}
+
+function activeCacheTtl(expiresAtMs: number | null | undefined, nowMs: number): number {
+  if (expiresAtMs == null) return LINK_CACHE_TTL_SECONDS;
+  const remainingSec = Math.ceil((expiresAtMs - nowMs) / 1000);
+  return Math.max(1, Math.min(LINK_CACHE_TTL_SECONDS, remainingSec));
+}
+
 /** Postgres lookup; the cache fill never blocks the caller. */
 async function loadLinkTarget(
   code: string,
   mode: CacheWriteMode,
   deps: RedirectDeps,
-): Promise<LinkTarget | null> {
+  nowMs: number,
+): Promise<CachedLinkEntry> {
   const link = await deps.findLink(code);
-  const value = link ? encodeCachedLink(link) : NEGATIVE_CACHE_MARKER;
-  const ttl = link ? LINK_CACHE_TTL_SECONDS : NEGATIVE_CACHE_TTL_SECONDS;
+  if (!link) {
+    deps.cache
+      .set(linkCacheKey(code), NEGATIVE_CACHE_MARKER, NEGATIVE_CACHE_TTL_SECONDS, mode)
+      .catch((err: unknown) => deps.onError('Link cache write failed', err));
+    return { status: 'not-found' };
+  }
+
+  if (isLinkGone(link, nowMs)) {
+    deps.cache
+      .set(linkCacheKey(code), GONE_CACHE_MARKER, NEGATIVE_CACHE_TTL_SECONDS, mode)
+      .catch((err: unknown) => deps.onError('Link cache write failed', err));
+    return { status: 'gone' };
+  }
+
+  const ttl = activeCacheTtl(link.expiresAtMs, nowMs);
   deps.cache
-    .set(linkCacheKey(code), value, ttl, mode)
+    .set(linkCacheKey(code), encodeCachedLink(link), ttl, mode)
     .catch((err: unknown) => deps.onError('Link cache write failed', err));
-  return link;
+  return { status: 'active', link };
 }
 
 const admitAll: RedirectAdmission = async () => null;
@@ -130,18 +172,23 @@ export async function handleRedirect(
   ]);
   if (retryAfterSec !== null) return { kind: 'rate-limited', retryAfterSec };
 
-  const link = cached.hit ? cached.link : await loadLinkTarget(request.code, cached.mode, deps);
-  if (!link) return { kind: 'not-found' };
+  const nowMs = (deps.now ?? Date.now)();
+  const entry = cached.hit
+    ? cached.entry
+    : await loadLinkTarget(request.code, cached.mode, deps, nowMs);
+
+  if (entry.status === 'not-found') return { kind: 'not-found' };
+  if (entry.status === 'gone' || isLinkGone(entry.link, nowMs)) return { kind: 'gone' };
 
   if (!deps.isBot(request.userAgent)) {
     deps.publishClick({
-      linkId: link.id,
-      ts: (deps.now ?? Date.now)(),
+      linkId: entry.link.id,
+      ts: nowMs,
       ip: request.ip,
       ua: request.userAgent,
       referrer: request.referrer,
     });
   }
 
-  return { kind: 'redirect', url: link.url };
+  return { kind: 'redirect', url: entry.link.url };
 }

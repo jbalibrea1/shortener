@@ -1,4 +1,5 @@
 import {
+  type InfiniteData,
   infiniteQueryOptions,
   queryOptions,
   useMutation,
@@ -6,11 +7,19 @@ import {
 } from '@tanstack/react-query';
 import { analyticsKeys } from '@/domains/analytics/analytics.queries';
 import { metadataPollInterval } from '@/domains/links/link-metadata.shared';
+import type { LinkSort } from '@/domains/links/links.schema';
 import { ApiError, api } from '@/lib/api-client';
+
+export type UserLinksFilter = {
+  q?: string;
+  sort?: LinkSort;
+  tagId?: string;
+};
 
 export const linkKeys = {
   all: ['links'] as const,
-  list: () => [...linkKeys.all, 'list'] as const,
+  list: (filter?: UserLinksFilter) =>
+    filter ? ([...linkKeys.all, 'list', filter] as const) : ([...linkKeys.all, 'list'] as const),
   detail: (code: string) => [...linkKeys.all, 'detail', code] as const,
   admin: (q: string) => ['admin', 'links', q] as const,
 };
@@ -19,15 +28,50 @@ const PAGE_SIZE = 20;
 // Cursor of the first page: none. Kept as '' (not null) so TanStack infers `string` page params.
 const FIRST_PAGE = '';
 
-async function createLink(url: string) {
-  const { data, error } = await api.api.links.post({ url });
+async function createLink(input: {
+  url: string;
+  customCode?: string;
+  expiresAt?: string | null;
+  tagIds?: string[];
+}) {
+  const { data, error } = await api.api.links.post({
+    url: input.url,
+    ...(input.customCode ? { customCode: input.customCode } : {}),
+    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    ...(input.tagIds?.length ? { tagIds: input.tagIds } : {}),
+  });
   if (error) throw new ApiError(error.status, error.value);
   return data;
 }
 
-async function fetchLinksPage(cursor: string) {
+async function updateLink(input: {
+  code: string;
+  url?: string;
+  title?: string | null;
+  isActive?: boolean;
+  expiresAt?: string | null;
+  tagIds?: string[];
+}) {
+  const { data, error } = await api.api.links({ code: input.code }).patch({
+    ...(input.url !== undefined ? { url: input.url } : {}),
+    ...(input.title !== undefined ? { title: input.title } : {}),
+    ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+    ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+    ...(input.tagIds !== undefined ? { tagIds: input.tagIds } : {}),
+  });
+  if (error) throw new ApiError(error.status, error.value);
+  return data;
+}
+
+async function fetchLinksPage(filter: UserLinksFilter, cursor: string) {
   const { data, error } = await api.api.links.get({
-    query: { limit: PAGE_SIZE, ...(cursor ? { cursor } : {}) },
+    query: {
+      limit: PAGE_SIZE,
+      ...(filter.q ? { q: filter.q } : {}),
+      ...(filter.sort ? { sort: filter.sort } : {}),
+      ...(filter.tagId ? { tagId: filter.tagId } : {}),
+      ...(cursor ? { cursor } : {}),
+    },
   });
   if (error) throw new ApiError(error.status, error.value);
   return data;
@@ -75,13 +119,15 @@ function pollPagesForMetadata(data: LinkPages | undefined): number | false {
   );
 }
 
-export const linksInfiniteQueryOptions = infiniteQueryOptions({
-  queryKey: linkKeys.list(),
-  queryFn: ({ pageParam }) => fetchLinksPage(pageParam),
-  initialPageParam: FIRST_PAGE,
-  getNextPageParam: (lastPage) => lastPage.nextCursor,
-  refetchInterval: (query) => pollPagesForMetadata(query.state.data),
-});
+export function linksInfiniteQueryOptions(filter: UserLinksFilter = {}) {
+  return infiniteQueryOptions({
+    queryKey: linkKeys.list(filter),
+    queryFn: ({ pageParam }) => fetchLinksPage(filter, pageParam),
+    initialPageParam: FIRST_PAGE,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    refetchInterval: (query) => pollPagesForMetadata(query.state.data),
+  });
+}
 
 export function linkQueryOptions(code: string) {
   return queryOptions({
@@ -119,17 +165,32 @@ export function useCreateLink() {
   });
 }
 
+export function useUpdateLink() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: updateLink,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(linkKeys.detail(updated.code), updated);
+      void queryClient.invalidateQueries({ queryKey: linkKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'links'] });
+    },
+  });
+}
+
 /** Deletes one of the user's links, removing it from the table immediately (rolled back on error). */
 export function useDeleteLink() {
   const queryClient = useQueryClient();
-  const listKey = linksInfiniteQueryOptions.queryKey;
+  const listRootKey = linkKeys.list();
 
   return useMutation({
     mutationFn: deleteLink,
     onMutate: async (code) => {
-      await queryClient.cancelQueries({ queryKey: listKey });
-      const previous = queryClient.getQueryData(listKey);
-      queryClient.setQueryData(listKey, (data) =>
+      await queryClient.cancelQueries({ queryKey: listRootKey });
+      const previous = queryClient.getQueriesData<InfiniteData<LinkPage>>({
+        queryKey: listRootKey,
+      });
+      queryClient.setQueriesData<InfiniteData<LinkPage>>({ queryKey: listRootKey }, (data) =>
         data
           ? {
               ...data,
@@ -143,7 +204,9 @@ export function useDeleteLink() {
       return { previous };
     },
     onError: (_error, _code, context) => {
-      if (context?.previous) queryClient.setQueryData(listKey, context.previous);
+      for (const [key, data] of context?.previous ?? []) {
+        queryClient.setQueryData(key, data);
+      }
     },
     onSuccess: (_data, code) => {
       // Only inactive ones: removing the detail page's own queries while it is still mounted would
@@ -152,7 +215,7 @@ export function useDeleteLink() {
       queryClient.removeQueries({ queryKey: analyticsKeys.link(code), type: 'inactive' });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: listKey });
+      void queryClient.invalidateQueries({ queryKey: listRootKey });
       void queryClient.invalidateQueries({ queryKey: analyticsKeys.overviewAll() });
     },
   });

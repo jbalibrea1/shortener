@@ -1,8 +1,13 @@
-import { and, desc, eq, ilike, or, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, ilike, or, type SQL, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { type Link, links, user } from '@/db/schema';
-import { generateLinkCode } from '@/domains/links/link-code';
-import { decodeLinkCursor, encodeLinkCursor } from '@/domains/links/link-cursor';
+import { type Link, links, linkTags, user } from '@/db/schema';
+import { generateLinkCode, isValidLinkCode } from '@/domains/links/link-code';
+import {
+  decodeClicksCursor,
+  decodeLinkCursor,
+  encodeClicksCursor,
+  encodeLinkCursor,
+} from '@/domains/links/link-cursor';
 import type {
   AdminLinkItem,
   AdminLinkPage,
@@ -10,14 +15,21 @@ import type {
   LinkItem,
   LinkPage,
   ListLinksQuery,
+  UpdateLinkBody,
 } from '@/domains/links/links.schema';
 import { DEFAULT_PAGE_SIZE } from '@/domains/links/links.schema';
 import { fetchPageMetadata } from '@/domains/links/metadata';
 import type { MetadataJobDeps, MetadataPatch } from '@/domains/links/metadata-job';
 import { enqueueMetadataJob } from '@/domains/links/metadata-queue.api';
+import { getTagsForLinkIds, setLinkTags } from '@/domains/links/tags.api';
+import type { TagItem } from '@/domains/links/tags.schema';
 import type { UrlRejection } from '@/domains/links/url-rules.shared';
 import { checkDestinationUrl } from '@/domains/links/url-safety';
-import { clearLinkCache, invalidateLinkCache } from '@/domains/redirect/redirect.api';
+import {
+  clearLinkCache,
+  invalidateLinkCache,
+  markLinkGoneCache,
+} from '@/domains/redirect/redirect.api';
 import { env } from '@/lib/env';
 import { withTimeout } from '@/lib/timeout';
 
@@ -31,7 +43,7 @@ const OWN_HOSTS = [
   ...new Set([env.PUBLIC_BASE_URL, env.BETTER_AUTH_URL].map((url) => new URL(url).hostname)),
 ];
 
-export function toLinkItem(row: Link): LinkItem {
+export function toLinkItem(row: Link, tagsList: TagItem[] = []): LinkItem {
   return {
     code: row.code,
     url: row.url,
@@ -40,37 +52,156 @@ export function toLinkItem(row: Link): LinkItem {
     description: row.description,
     image: row.image,
     totalClicks: row.totalClicks,
+    isActive: row.isActive,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    tags: tagsList,
     lastClickAt: row.lastClickAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
 
-export type CreateLinkResult = { ok: true; link: LinkItem } | { ok: false; reason: UrlRejection };
+function parseExpiry(
+  raw: string | null | undefined,
+): { ok: true; value: Date | null | undefined } | { ok: false } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (raw === null || raw.trim() === '') return { ok: true, value: null };
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return { ok: false };
+  return { ok: true, value: new Date(ms) };
+}
 
-/** Creates a link for `userId` (null = anonymous). Code collisions are retried, nothing else. */
+export type CreateLinkResult =
+  | { ok: true; link: LinkItem }
+  | { ok: false; kind: 'invalid_url'; reason: UrlRejection }
+  | { ok: false; kind: 'invalid_code' | 'code_taken' | 'auth_required' | 'invalid_expiry' };
+
+/** Creates a link for `userId` (null = anonymous). Custom codes, expiry and tags require auth. */
 export async function createLink(input: {
   url: string;
   userId: string | null;
+  customCode?: string;
+  expiresAt?: string | null;
+  tagIds?: string[];
 }): Promise<CreateLinkResult> {
   const check = checkDestinationUrl(input.url, { blockedHosts: OWN_HOSTS });
-  if (!check.ok) return check;
+  if (!check.ok) return { ok: false, kind: 'invalid_url', reason: check.reason };
 
-  for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
+  const expiry = parseExpiry(input.expiresAt);
+  if (!expiry.ok) return { ok: false, kind: 'invalid_expiry' };
+
+  const customCode = input.customCode?.trim();
+  const hasUserFeatures = Boolean(customCode || expiry.value || input.tagIds?.length);
+  if (hasUserFeatures && input.userId === null) return { ok: false, kind: 'auth_required' };
+
+  const insertAndFinalize = async (code: string): Promise<LinkItem | null> => {
     const [row] = await db
       .insert(links)
-      .values({ code: generateLinkCode(), url: check.url, userId: input.userId })
+      .values({
+        code,
+        url: check.url,
+        userId: input.userId,
+        ...(expiry.value ? { expiresAt: expiry.value } : {}),
+      })
       .onConflictDoNothing({ target: links.code })
       .returning();
 
-    if (row) {
-      // Not awaited and never throws: metadata must not slow down or fail link creation.
-      enqueueMetadataJob(row.id, row.url);
-      await clearLinkCache(row.code);
-      return { ok: true, link: toLinkItem(row) };
-    }
+    if (!row) return null;
+    enqueueMetadataJob(row.id, row.url);
+    await clearLinkCache(row.code);
+    const assignedTags =
+      input.userId && input.tagIds?.length
+        ? await setLinkTags(input.userId, row.id, input.tagIds)
+        : [];
+    return toLinkItem(row, assignedTags);
+  };
+
+  if (customCode) {
+    if (!isValidLinkCode(customCode)) return { ok: false, kind: 'invalid_code' };
+    const link = await insertAndFinalize(customCode);
+    return link ? { ok: true, link } : { ok: false, kind: 'code_taken' };
+  }
+
+  for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
+    const link = await insertAndFinalize(generateLinkCode());
+    if (link) return { ok: true, link };
   }
 
   throw new Error(`Could not allocate a unique link code after ${MAX_CODE_ATTEMPTS} attempts`);
+}
+
+export type UpdateLinkResult =
+  | { ok: true; link: LinkItem }
+  | { ok: false; kind: 'not_found' | 'invalid_expiry' }
+  | { ok: false; kind: 'invalid_url'; reason: UrlRejection };
+
+export async function updateUserLink(
+  userId: string,
+  code: string,
+  patch: UpdateLinkBody,
+): Promise<UpdateLinkResult> {
+  const updates: {
+    url?: string;
+    title?: string | null;
+    isActive?: boolean;
+    expiresAt?: Date | null;
+  } = {};
+
+  if (patch.url !== undefined) {
+    const check = checkDestinationUrl(patch.url, { blockedHosts: OWN_HOSTS });
+    if (!check.ok) return { ok: false, kind: 'invalid_url', reason: check.reason };
+    updates.url = check.url;
+  }
+
+  if (patch.title !== undefined) {
+    const trimmed = patch.title?.trim() ?? '';
+    updates.title = trimmed.length > 0 ? trimmed : null;
+  }
+
+  if (patch.isActive !== undefined) updates.isActive = patch.isActive;
+
+  const expiry = parseExpiry(patch.expiresAt);
+  if (!expiry.ok) return { ok: false, kind: 'invalid_expiry' };
+  if (expiry.value !== undefined) updates.expiresAt = expiry.value;
+
+  const hasFieldUpdates = Object.keys(updates).length > 0;
+  let row: Link | undefined;
+
+  if (hasFieldUpdates) {
+    [row] = await db
+      .update(links)
+      .set(updates)
+      .where(and(eq(links.code, code), eq(links.userId, userId)))
+      .returning();
+  } else {
+    [row] = await db
+      .select()
+      .from(links)
+      .where(and(eq(links.code, code), eq(links.userId, userId)))
+      .limit(1);
+  }
+
+  if (!row) return { ok: false, kind: 'not_found' };
+
+  if (updates.isActive === false) {
+    await markLinkGoneCache(row.code);
+  } else if (
+    updates.url !== undefined ||
+    updates.isActive === true ||
+    updates.expiresAt !== undefined
+  ) {
+    await clearLinkCache(row.code);
+  }
+
+  if (updates.url !== undefined && updates.title === undefined) {
+    enqueueMetadataJob(row.id, row.url);
+  }
+
+  const tagsList =
+    patch.tagIds !== undefined
+      ? await setLinkTags(userId, row.id, patch.tagIds)
+      : ((await getTagsForLinkIds([row.id])).get(row.id) ?? []);
+
+  return { ok: true, link: toLinkItem(row, tagsList) };
 }
 
 /** Row-value comparison so Postgres can walk the (…, created_at desc, id desc) index directly. */
@@ -81,39 +212,70 @@ function beforeCursor(rawCursor: string | undefined): SQL | undefined | null {
   return sql`(${links.createdAt}, ${links.id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
 }
 
+function beforeClicksCursor(rawCursor: string | undefined): SQL | undefined | null {
+  if (rawCursor === undefined) return undefined;
+  const cursor = decodeClicksCursor(rawCursor);
+  if (!cursor) return null;
+  return sql`(${links.totalClicks}, ${links.id}) < (${cursor.totalClicks}, ${cursor.id}::uuid)`;
+}
+
 function pageOf<T>(
   rows: T[],
   limit: number,
-  last: (row: T) => Link,
+  encode: (tail: T) => string,
 ): { items: T[]; next: string | null } {
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
   const tail = items.at(-1);
-  const next =
-    hasMore && tail
-      ? encodeLinkCursor({ createdAt: last(tail).createdAt, id: last(tail).id })
-      : null;
+  const next = hasMore && tail ? encode(tail) : null;
   return { items, next };
 }
 
-/** The user's links, newest first. Null when `cursor` is malformed. */
+/** The user's links, newest or most clicked first. Null when `cursor` is malformed. */
 export async function listUserLinks(
   userId: string,
   query: ListLinksQuery,
 ): Promise<LinkPage | null> {
-  const cursorCondition = beforeCursor(query.cursor);
+  const sort = query.sort ?? 'recent';
+  const cursorCondition =
+    sort === 'clicks' ? beforeClicksCursor(query.cursor) : beforeCursor(query.cursor);
   if (cursorCondition === null) return null;
   const limit = query.limit ?? DEFAULT_PAGE_SIZE;
+
+  const term = query.q?.trim();
+  const pattern = term ? `%${escapeLike(term)}%` : undefined;
+  const search = pattern
+    ? or(ilike(links.code, pattern), ilike(links.url, pattern), ilike(links.title, pattern))
+    : undefined;
+
+  const tagFilter = query.tagId
+    ? exists(
+        db
+          .select({ one: sql`1` })
+          .from(linkTags)
+          .where(and(eq(linkTags.linkId, links.id), eq(linkTags.tagId, query.tagId))),
+      )
+    : undefined;
+
+  const orderBy =
+    sort === 'clicks'
+      ? [desc(links.totalClicks), desc(links.id)]
+      : [desc(links.createdAt), desc(links.id)];
 
   const rows = await db
     .select()
     .from(links)
-    .where(and(eq(links.userId, userId), cursorCondition))
-    .orderBy(desc(links.createdAt), desc(links.id))
+    .where(and(eq(links.userId, userId), search, tagFilter, cursorCondition))
+    .orderBy(...orderBy)
     .limit(limit + 1);
 
-  const { items, next } = pageOf(rows, limit, (row) => row);
-  return { items: items.map(toLinkItem), nextCursor: next };
+  const { items, next } = pageOf(rows, limit, (tail) =>
+    sort === 'clicks'
+      ? encodeClicksCursor({ totalClicks: tail.totalClicks, id: tail.id })
+      : encodeLinkCursor({ createdAt: tail.createdAt, id: tail.id }),
+  );
+  const tagsMap = await getTagsForLinkIds(items.map((item) => item.id));
+  return { items: items.map((item) => toLinkItem(item, tagsMap.get(item.id))), nextCursor: next };
 }
 
 export async function getUserLink(userId: string, code: string): Promise<LinkItem | null> {
@@ -122,7 +284,9 @@ export async function getUserLink(userId: string, code: string): Promise<LinkIte
     .from(links)
     .where(and(eq(links.code, code), eq(links.userId, userId)))
     .limit(1);
-  return row ? toLinkItem(row) : null;
+  if (!row) return null;
+  const tagsMap = await getTagsForLinkIds([row.id]);
+  return toLinkItem(row, tagsMap.get(row.id));
 }
 
 /** Link id and counter if it exists and belongs to `userId` (ownership check for analytics). */
@@ -179,9 +343,12 @@ export async function listAllLinks(query: AdminListLinksQuery): Promise<AdminLin
     .orderBy(desc(links.createdAt), desc(links.id))
     .limit(limit + 1);
 
-  const { items, next } = pageOf(rows, limit, (row) => row.link);
+  const { items, next } = pageOf(rows, limit, (row) =>
+    encodeLinkCursor({ createdAt: row.link.createdAt, id: row.link.id }),
+  );
+  const tagsMap = await getTagsForLinkIds(items.map((item) => item.link.id));
   const mapped: AdminLinkItem[] = items.map((row) => ({
-    ...toLinkItem(row.link),
+    ...toLinkItem(row.link, tagsMap.get(row.link.id)),
     owner: row.owner,
   }));
   return { items: mapped, nextCursor: next };

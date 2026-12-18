@@ -10,10 +10,12 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 // Relative import: drizzle-kit loads this file without the `@/` path alias.
 import { LINK_DIMENSIONS } from '../domains/analytics/dimensions.shared';
+import { TAG_COLORS } from '../domains/links/tags.shared';
 
 // Column names come from the keys via `casing: 'snake_case'` (see src/db/index.ts).
 
@@ -113,6 +115,8 @@ export const links = pgTable(
     image: text(),
     totalClicks: bigint({ mode: 'number' }).default(0).notNull(),
     lastClickAt: timestamptz(),
+    isActive: boolean().default(true).notNull(),
+    expiresAt: timestamptz(),
     // Millisecond precision so keyset cursors built from JS Dates compare exactly.
     createdAt: timestamp({ withTimezone: true, precision: 3 }).defaultNow().notNull(),
   },
@@ -181,6 +185,40 @@ export const linkDailyDims = pgTable(
   ],
 );
 
+export const tags = pgTable(
+  'tags',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    color: text({ enum: TAG_COLORS }).default('slate').notNull(),
+    createdAt: timestamptz().defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('tags_user_id_name_idx').on(table.userId, sql`lower(${table.name})`),
+    index('tags_user_id_idx').on(table.userId),
+  ],
+);
+
+export const linkTags = pgTable(
+  'link_tags',
+  {
+    linkId: uuid()
+      .notNull()
+      .references(() => links.id, { onDelete: 'cascade' }),
+    tagId: uuid()
+      .notNull()
+      .references(() => tags.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.linkId, table.tagId] }),
+    index('link_tags_tag_id_idx').on(table.tagId),
+  ],
+);
+
 export type User = typeof user.$inferSelect;
 export type Link = typeof links.$inferSelect;
+export type Tag = typeof tags.$inferSelect;
 export type NewClick = typeof clicks.$inferInsert;

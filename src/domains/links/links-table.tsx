@@ -1,6 +1,7 @@
 import { MousePointerClickIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { CopyButton } from '@/components/shared/copy-button';
+import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -12,6 +13,7 @@ import {
 } from '@/components/ui/table';
 import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import type { LinkItem } from '@/domains/links/links.queries';
+import { TagBadge } from '@/domains/links/tag-badge';
 import { displayHost, displayShortUrl, formatDate, formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -33,6 +35,29 @@ type LinksTableProps<T extends LinkItem> = {
 const shortLinkClass =
   'truncate rounded-sm font-mono font-medium text-foreground underline-offset-4 decoration-primary decoration-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50';
 
+function LinkStatusAndTags({ link }: { link: LinkItem }) {
+  const [now] = useState(() => Date.now());
+  const isExpired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
+  if (link.isActive && !isExpired && link.tags.length === 0) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      {!link.isActive && (
+        <Badge variant="outline" className="text-xs text-muted-foreground">
+          Pausado
+        </Badge>
+      )}
+      {isExpired && (
+        <Badge variant="destructive" className="text-xs">
+          Caducado
+        </Badge>
+      )}
+      {link.tags.map((tag) => (
+        <TagBadge key={tag.id} name={tag.name} color={tag.color} />
+      ))}
+    </div>
+  );
+}
+
 function Destination({ link }: { link: LinkItem }) {
   const awaitingTitle = useAwaitingMetadata(link);
   return (
@@ -51,6 +76,7 @@ function Destination({ link }: { link: LinkItem }) {
       >
         {link.url}
       </a>
+      <LinkStatusAndTags link={link} />
     </div>
   );
 }

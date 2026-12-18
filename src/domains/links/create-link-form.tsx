@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import {
@@ -9,6 +10,7 @@ import {
   normalizeUrlInput,
 } from '@/domains/links/link-form.schema';
 import { type LinkItem, useCreateLink } from '@/domains/links/links.queries';
+import { TagSelector } from '@/domains/links/tag-selector';
 import type { UrlRejection } from '@/domains/links/url-rules.shared';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage, isRecord } from '@/lib/errors';
@@ -46,11 +48,19 @@ type CreateLinkFormProps = {
   onCreated: (link: LinkItem) => void;
   /** `hero` = large single-row input for the landing page. */
   variant?: 'hero' | 'compact';
+  allowCustomCode?: boolean;
   autoFocus?: boolean;
 };
 
-export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: CreateLinkFormProps) {
+export function CreateLinkForm({
+  onCreated,
+  variant = 'compact',
+  allowCustomCode = false,
+  autoFocus,
+}: CreateLinkFormProps) {
   const createLink = useCreateLink();
+  const [expiresLocal, setExpiresLocal] = useState('');
+  const [tagIds, setTagIds] = useState<string[]>([]);
   const {
     register,
     handleSubmit,
@@ -59,15 +69,42 @@ export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: Cr
     formState: { errors },
   } = useForm<CreateLinkFormValues>({
     resolver: typeboxResolver(CreateLinkFormSchema),
-    defaultValues: { url: '' },
+    defaultValues: { url: '', customCode: '' },
   });
 
-  const onSubmit = handleSubmit(async ({ url }) => {
+  const onSubmit = handleSubmit(async ({ url, customCode }) => {
+    const trimmedCode = customCode?.trim();
+    const expiresAt = expiresLocal ? new Date(expiresLocal).toISOString() : undefined;
     try {
-      const link = await createLink.mutateAsync(normalizeUrlInput(url));
+      const link = await createLink.mutateAsync({
+        url: normalizeUrlInput(url),
+        ...(trimmedCode ? { customCode: trimmedCode } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+        ...(tagIds.length > 0 ? { tagIds } : {}),
+      });
       reset();
+      setExpiresLocal('');
+      setTagIds([]);
       onCreated(link);
     } catch (error) {
+      if (isApiError(error) && isRecord(error.value)) {
+        if (error.value.code === 'CODE_TAKEN') {
+          setError(
+            'customCode',
+            { type: 'server', message: 'Ese alias ya está en uso. Prueba con otro.' },
+            { shouldFocus: true },
+          );
+          return;
+        }
+        if (error.value.code === 'INVALID_CODE' || (error.status === 400 && !error.value.reason)) {
+          setError(
+            'customCode',
+            { type: 'server', message: 'Ese alias no es válido o está reservado.' },
+            { shouldFocus: true },
+          );
+          return;
+        }
+      }
       setError(
         'url',
         { type: 'server', message: createLinkErrorMessage(error) },
@@ -77,10 +114,11 @@ export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: Cr
   });
 
   const urlError = errors.url?.message;
+  const codeError = errors.customCode?.message;
   const isHero = variant === 'hero';
 
   return (
-    <form onSubmit={onSubmit} noValidate className="w-full">
+    <form onSubmit={onSubmit} noValidate className="flex w-full flex-col gap-3">
       <Field data-invalid={urlError ? true : undefined}>
         <FieldLabel htmlFor="create-link-url" className={cn(isHero && 'sr-only')}>
           URL que quieres acortar
@@ -100,15 +138,17 @@ export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: Cr
             )}
             {...register('url')}
           />
-          <Button
-            type="submit"
-            size={isHero ? 'lg' : 'default'}
-            disabled={createLink.isPending}
-            className={cn(isHero && 'h-11 px-5 pointer-coarse:h-11')}
-          >
-            {createLink.isPending && <Spinner data-icon="inline-start" />}
-            Acortar
-          </Button>
+          {(!allowCustomCode || isHero) && (
+            <Button
+              type="submit"
+              size={isHero ? 'lg' : 'default'}
+              disabled={createLink.isPending}
+              className={cn(isHero && 'h-11 px-5 pointer-coarse:h-11')}
+            >
+              {createLink.isPending && <Spinner data-icon="inline-start" />}
+              Acortar
+            </Button>
+          )}
         </div>
         {urlError && (
           <FieldError id="create-link-url-error" className={cn(isHero && 'px-1 pb-1 text-left')}>
@@ -116,6 +156,51 @@ export function CreateLinkForm({ onCreated, variant = 'compact', autoFocus }: Cr
           </FieldError>
         )}
       </Field>
+
+      {allowCustomCode && !isHero && (
+        <>
+          <Field data-invalid={codeError ? true : undefined}>
+            <FieldLabel htmlFor="create-link-custom-code">
+              Alias personalizado (opcional)
+            </FieldLabel>
+            <Input
+              id="create-link-custom-code"
+              type="text"
+              autoComplete="off"
+              placeholder="mi-enlace"
+              aria-invalid={codeError ? true : undefined}
+              aria-describedby={
+                codeError ? 'create-link-custom-code-error' : 'create-link-custom-code-hint'
+              }
+              {...register('customCode')}
+            />
+            {codeError ? (
+              <FieldError id="create-link-custom-code-error">{codeError}</FieldError>
+            ) : (
+              <FieldDescription id="create-link-custom-code-hint">
+                4–16 caracteres: letras, números, - o _.
+              </FieldDescription>
+            )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="create-link-expires">Caducidad (opcional)</FieldLabel>
+            <Input
+              id="create-link-expires"
+              type="datetime-local"
+              value={expiresLocal}
+              onChange={(event) => setExpiresLocal(event.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel>Etiquetas (opcional)</FieldLabel>
+            <TagSelector selectedIds={tagIds} onChange={setTagIds} />
+          </Field>
+          <Button type="submit" disabled={createLink.isPending}>
+            {createLink.isPending && <Spinner data-icon="inline-start" />}
+            Acortar
+          </Button>
+        </>
+      )}
     </form>
   );
 }

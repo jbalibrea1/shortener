@@ -1,6 +1,6 @@
 # Production deploy to the VPS. Runs only after CI succeeded for a push to main (or by hand to
-# redeploy / roll back an already-built tag). It never applies migrations: if the release brings
-# new ones, the deploy stops before touching app/worker and prints the command for the operator.
+# redeploy / roll back an already-built tag). If the release brings new migrations, it backs up
+# Postgres (`pg-backup`) and runs them (`migrate`) before recreating `shortener-app` and `worker`.
 #
 # Images are pushed with GITHUB_TOKEN. The `production` environment holds GHCR_READ_TOKEN
 # (read:packages only, used by the server), VPS_HOST, VPS_USER, VPS_PORT, VPS_SSH_KEY,
@@ -137,7 +137,7 @@ jobs:
           echo "value=$tag" >> "$GITHUB_OUTPUT"
           echo "Deploying tag \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Pull, check migrations, recreate app and worker
+      - name: Pull, backup & migrate if pending, recreate app and worker
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           IMAGE_TAG: ${{ steps.tag.outputs.value }}
@@ -201,12 +201,10 @@ jobs:
             echo "==> Migrations: $journal_total in the image, $applied_rows applied, $pending pending"
 
             if [ "$pending" -gt 0 ]; then
-              echo "::error::$pending pending migration(s): app and worker were NOT updated."
-              echo "Apply them on the server (operator step), then re-run this workflow:"
-              echo "  cd $PROJECT_PATH"
-              echo "  docker compose exec pg-backup /backup.sh"
-              echo "  SHORTENER_MIGRATE_IMAGE=$SHORTENER_MIGRATE_IMAGE docker compose --profile migrate run --rm migrate"
-              exit 1
+              echo "==> Backing up Postgres before applying $pending pending migration(s)"
+              docker compose exec -T pg-backup /backup.sh
+              echo "==> Applying $pending pending migration(s)"
+              docker compose --profile migrate run --rm migrate
             fi
             if [ "$applied_rows" -gt "$journal_total" ]; then
               echo "::warning::The database has $applied_rows migrations, this image knows $journal_total (rollback?)."
@@ -257,3 +255,6 @@ jobs:
             docker image ls --quiet --filter dangling=true --filter "label=org.opencontainers.image.source=$IMAGE_SOURCE" \
               | xargs -r docker image rm >/dev/null 2>&1 || true
             echo "==> Deployed $IMAGE_TAG ($current_sha)"
+
+      - name: Smoke test
+        run: curl -fsS -o /dev/null --max-time 10 --retry 12 --retry-delay 5 https://sh.jbalibrea.dev/health

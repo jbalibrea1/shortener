@@ -3,6 +3,7 @@ import {
   computeTrend,
   dayRange,
   fillDailySeries,
+  fillHourlySeries,
   groupTopDimensions,
   sumClicksBetween,
 } from '@/domains/analytics/analytics';
@@ -28,12 +29,31 @@ describe('fillDailySeries', () => {
         { day: '2026-11-01', clicks: 99 },
       ],
       { from: '2026-11-25', days: 3 },
+      [
+        { day: '2026-11-25', uniqueVisitors: 3 },
+        { day: '2026-11-27', uniqueVisitors: 1 },
+      ],
     );
     expect(series).toEqual([
-      { day: '2026-11-25', clicks: 4 },
-      { day: '2026-11-26', clicks: 0 },
-      { day: '2026-11-27', clicks: 1 },
+      { day: '2026-11-25', clicks: 4, uniqueVisitors: 3 },
+      { day: '2026-11-26', clicks: 0, uniqueVisitors: 0 },
+      { day: '2026-11-27', clicks: 1, uniqueVisitors: 1 },
     ]);
+  });
+});
+
+describe('fillHourlySeries', () => {
+  test('zero-fills all 24 UTC hours in order', () => {
+    const hourly = fillHourlySeries([
+      { hour: 0, clicks: 2 },
+      { hour: 14, clicks: 7 },
+      { hour: 23, clicks: 1 },
+    ]);
+    expect(hourly).toHaveLength(24);
+    expect(hourly[0]).toEqual({ hour: 0, clicks: 2 });
+    expect(hourly[1]).toEqual({ hour: 1, clicks: 0 });
+    expect(hourly[14]).toEqual({ hour: 14, clicks: 7 });
+    expect(hourly[23]).toEqual({ hour: 23, clicks: 1 });
   });
 });
 

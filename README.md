@@ -292,12 +292,14 @@ copy-on-write pages of the AOF rewrite fork.
     back to: it just fails with the logs.
   - Always ends with `docker logout ghcr.io`. Logins are per registry, so other projects that pull
     from ghcr.io must log in again in their own deploys (which deploy workflows normally do).
-- **Migrations guard**: reads `src/db/drizzle/meta/_journal.json` from the new migrate image and
+- **Migrations**: reads `src/db/drizzle/meta/_journal.json` from the new migrate image and
   `count(*)` / `max(created_at)` of `drizzle.__drizzle_migrations` (read-only `psql`; a missing
   table counts as nothing applied). Pending = journal entries newer than the last applied one,
-  drizzle's own rule. If anything is pending, **app and worker are not touched**: the job fails
-  and prints the exact commands for that tag (below). **The workflow never runs migrations.** If
-  the database has more migrations than the image (a rollback), it only warns.
+  drizzle's own rule. If anything is pending, it runs `pg-backup /backup.sh` and applies them
+  with `docker compose --profile migrate run --rm migrate` before recreating `shortener-app` and
+  `worker`. If the database has more migrations than the image (a rollback), it only warns.
+- **Smoke test**: verifies `https://sh.jbalibrea.dev/health` responds `200` after recreating the
+  containers.
 
 ### One-time server setup
 
@@ -375,18 +377,12 @@ docker compose exec shortener-app bun run admin:promote you@example.com
 
 ### Updates, migrations and rollbacks
 
-- **Normal update**: merge to `main`. With no new migrations it deploys end to end.
-- **New migrations**: the deploy stops before touching app/worker and prints, for that tag:
-
-  ```bash
-  docker compose exec pg-backup /backup.sh                                  # backup first
-  SHORTENER_MIGRATE_IMAGE=ghcr.io/jbalibrea1/shortener-migrate:<sha> \
-    docker compose --profile migrate run --rm migrate
-  ```
-
-  Then re-run the deploy job. Migrations must stay backwards compatible with the release still
-  running (additive first, destructive changes in a later release): the automatic rollback, too,
-  runs the previous release against the migrated schema.
+- **Normal update & migrations**: merge to `main`. Once CI is green, `deploy.yml` pulls the new
+  images, backs up Postgres (`pg-backup /backup.sh`) and applies any pending migrations
+  automatically before recreating `shortener-app` and `worker`, then runs a smoke test against
+  `/health`. Migrations must stay backwards compatible with the release still running (additive
+  first, destructive changes in a later release): the automatic rollback, too, runs the previous
+  release against the migrated schema.
 
 - **Rollback**: Actions -> Deploy -> Run workflow with `tag` = the commit SHA of a previous
   build (GHCR keeps every tag). It skips the build and deploys those images; once healthy they

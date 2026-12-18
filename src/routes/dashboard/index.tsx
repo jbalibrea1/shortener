@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { ArrowRightIcon, Link2Icon } from 'lucide-react';
+import { ArrowRightIcon, Link2Icon, PlusIcon } from 'lucide-react';
+import { useState } from 'react';
 import { PageHeader } from '@/components/shared/page-header';
 import { QueryError } from '@/components/shared/query-error';
 import { Button } from '@/components/ui/button';
@@ -16,6 +17,7 @@ import { overviewQueryOptions } from '@/domains/analytics/analytics.queries';
 import { DEFAULT_RANGE_DAYS, validateRangeSearch } from '@/domains/analytics/analytics-range';
 import { AnalyticsSummary, AnalyticsSummarySkeleton } from '@/domains/analytics/analytics-summary';
 import { RangeSelect } from '@/domains/analytics/range-select';
+import { TopLinksCard } from '@/domains/analytics/top-links-card';
 import { CreateLinkDialog } from '@/domains/links/create-link-dialog';
 
 export const Route = createFileRoute('/dashboard/')({
@@ -32,6 +34,7 @@ function DashboardOverviewPage() {
   const days = Route.useSearch({ select: (search) => search.days ?? DEFAULT_RANGE_DAYS });
   const navigate = Route.useNavigate();
   const overview = useQuery({ ...overviewQueryOptions(days), placeholderData: keepPreviousData });
+  const [createOpen, setCreateOpen] = useState(false);
 
   const hasNoLinks = overview.data?.links === 0;
 
@@ -42,10 +45,16 @@ function DashboardOverviewPage() {
         description="Clics de todos tus enlaces."
         actions={
           !hasNoLinks && (
-            <RangeSelect
-              value={days}
-              onChange={(next) => void navigate({ search: { days: next }, replace: true })}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <RangeSelect
+                value={days}
+                onChange={(next) => void navigate({ search: { days: next }, replace: true })}
+              />
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon aria-hidden="true" data-icon="inline-start" />
+                Nuevo enlace
+              </Button>
+            </div>
           )
         }
       />
@@ -65,7 +74,10 @@ function DashboardOverviewPage() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <CreateLinkDialog triggerLabel="Crear mi primer enlace" />
+            <Button onClick={() => setCreateOpen(true)}>
+              <PlusIcon aria-hidden="true" data-icon="inline-start" />
+              Crear mi primer enlace
+            </Button>
           </EmptyContent>
         </Empty>
       ) : (
@@ -73,8 +85,10 @@ function DashboardOverviewPage() {
           <AnalyticsSummary
             data={overview.data}
             isRefreshing={overview.isPlaceholderData}
+            exportFilename={`resumen-${days}d.csv`}
             extraStat={{ label: 'Enlaces', value: overview.data.links, hint: 'Enlaces activos' }}
           />
+          <TopLinksCard links={overview.data.topLinks} totalClicks={overview.data.totalClicks} />
           <div className="flex justify-center sm:justify-end">
             <Button variant="outline" asChild>
               <Link to="/dashboard/links">
@@ -85,6 +99,7 @@ function DashboardOverviewPage() {
           </div>
         </>
       )}
+      <CreateLinkDialog open={createOpen} onOpenChange={setCreateOpen} hideTrigger />
     </>
   );
 }

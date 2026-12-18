@@ -4,10 +4,14 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   MoreHorizontalIcon,
+  PauseIcon,
+  PencilIcon,
+  PlayIcon,
   QrCodeIcon,
   Trash2Icon,
 } from 'lucide-react';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -19,9 +23,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { DeleteLinkButton } from '@/domains/links/delete-link-button';
+import { EditLinkDialog } from '@/domains/links/edit-link-dialog';
 import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
-import type { LinkItem } from '@/domains/links/links.queries';
+import { type LinkItem, useUpdateLink } from '@/domains/links/links.queries';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { errorMessage } from '@/lib/errors';
 import { displayShortUrl } from '@/lib/format';
 
 type LinkRowActionsProps = {
@@ -43,9 +49,21 @@ export function LinkRowActions({
   deleteDetail,
 }: LinkRowActionsProps) {
   const [qrOpen, setQrOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const updateLink = useUpdateLink();
   const { copy } = useCopyToClipboard();
   const label = displayShortUrl(link.shortUrl);
+
+  const toggleActive = () =>
+    updateLink.mutate(
+      { code: link.code, isActive: !link.isActive },
+      {
+        onSuccess: (updated) =>
+          toast.success(updated.isActive ? 'Enlace reactivado' : 'Enlace pausado'),
+        onError: (error) => toast.error(errorMessage(error, 'No se ha podido cambiar el estado.')),
+      },
+    );
 
   return (
     <>
@@ -78,12 +96,31 @@ export function LinkRowActions({
               Código QR
             </DropdownMenuItem>
             {showStats && (
-              <DropdownMenuItem asChild>
-                <Link to="/dashboard/links/$code" params={{ code: link.code }}>
-                  <BarChart3Icon aria-hidden="true" />
-                  Estadísticas
-                </Link>
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuItem onSelect={() => setEditOpen(true)}>
+                  <PencilIcon aria-hidden="true" />
+                  Editar
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={updateLink.isPending} onSelect={toggleActive}>
+                  {link.isActive ? (
+                    <>
+                      <PauseIcon aria-hidden="true" />
+                      Pausar
+                    </>
+                  ) : (
+                    <>
+                      <PlayIcon aria-hidden="true" />
+                      Reactivar
+                    </>
+                  )}
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to="/dashboard/links/$code" params={{ code: link.code }}>
+                    <BarChart3Icon aria-hidden="true" />
+                    Estadísticas
+                  </Link>
+                </DropdownMenuItem>
+              </>
             )}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
@@ -99,6 +136,7 @@ export function LinkRowActions({
         open={qrOpen}
         onOpenChange={setQrOpen}
       />
+      {showStats && <EditLinkDialog link={link} open={editOpen} onOpenChange={setEditOpen} />}
       <DeleteLinkButton
         shortUrl={link.shortUrl}
         detail={deleteDetail}

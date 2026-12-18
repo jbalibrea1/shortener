@@ -10,6 +10,7 @@ import { formatCompactNumber, formatDay } from '@/lib/format';
 
 const chartConfig = {
   clicks: { label: 'Clics', color: 'var(--chart-1)' },
+  uniqueVisitors: { label: 'Visitantes únicos', color: 'var(--chart-2)' },
 } satisfies ChartConfig;
 
 /** Daily clicks area chart. Default export: loaded with React.lazy so Recharts is its own chunk. */
@@ -21,6 +22,10 @@ export default function ClicksChart({ series }: { series: DailyPoint[] }) {
           <linearGradient id="fill-clicks" x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor="var(--color-clicks)" stopOpacity={0.3} />
             <stop offset="95%" stopColor="var(--color-clicks)" stopOpacity={0.02} />
+          </linearGradient>
+          <linearGradient id="fill-unique" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor="var(--color-uniqueVisitors)" stopOpacity={0.25} />
+            <stop offset="95%" stopColor="var(--color-uniqueVisitors)" stopOpacity={0.02} />
           </linearGradient>
         </defs>
         <CartesianGrid vertical={false} />
@@ -55,6 +60,14 @@ export default function ClicksChart({ series }: { series: DailyPoint[] }) {
           type="monotone"
           fill="url(#fill-clicks)"
           stroke="var(--color-clicks)"
+          strokeWidth={2}
+          activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--background)' }}
+        />
+        <Area
+          dataKey="uniqueVisitors"
+          type="monotone"
+          fill="url(#fill-unique)"
+          stroke="var(--color-uniqueVisitors)"
           strokeWidth={2}
           activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--background)' }}
         />

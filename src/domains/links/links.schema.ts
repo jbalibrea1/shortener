@@ -1,4 +1,5 @@
 import { type Static, t } from 'elysia';
+import { TagItem } from '@/domains/links/tags.schema';
 import { MAX_URL_LENGTH, URL_REJECTIONS } from '@/domains/links/url-rules.shared';
 import { SHORT_CODE_PATTERN } from '@/lib/reserved-paths';
 
@@ -11,16 +12,41 @@ export const LinkCodeParams = t.Object({
 
 export const CreateLinkBody = t.Object({
   url: t.String({ minLength: 1, maxLength: MAX_URL_LENGTH }),
+  customCode: t.Optional(
+    t.String({ minLength: 4, maxLength: 16, pattern: `^${SHORT_CODE_PATTERN}$` }),
+  ),
+  expiresAt: t.Optional(t.Nullable(t.String())),
+  tagIds: t.Optional(t.Array(t.String())),
 });
 
 export type CreateLinkBody = Static<typeof CreateLinkBody>;
 
+export const UpdateLinkBody = t.Object({
+  url: t.Optional(t.String({ minLength: 1, maxLength: MAX_URL_LENGTH })),
+  title: t.Optional(t.Nullable(t.String({ maxLength: 200 }))),
+  isActive: t.Optional(t.Boolean()),
+  expiresAt: t.Optional(t.Nullable(t.String())),
+  tagIds: t.Optional(t.Array(t.String())),
+});
+
+export type UpdateLinkBody = Static<typeof UpdateLinkBody>;
+
 const Cursor = t.String({ minLength: 1, maxLength: 200 });
 const PageSize = t.Integer({ minimum: 1, maximum: MAX_PAGE_SIZE, default: DEFAULT_PAGE_SIZE });
+
+export const LINK_SORT_OPTIONS = ['recent', 'clicks'] as const;
+export type LinkSort = (typeof LINK_SORT_OPTIONS)[number];
 
 export const ListLinksQuery = t.Object({
   cursor: t.Optional(Cursor),
   limit: t.Optional(PageSize),
+  q: t.Optional(t.String({ maxLength: 200 })),
+  sort: t.Optional(t.UnionEnum(LINK_SORT_OPTIONS)),
+  tagId: t.Optional(
+    t.String({
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    }),
+  ),
 });
 
 export type ListLinksQuery = Static<typeof ListLinksQuery>;
@@ -43,6 +69,10 @@ export const LinkItem = t.Object({
   description: t.Nullable(t.String()),
   image: t.Nullable(t.String()),
   totalClicks: t.Number(),
+  isActive: t.Boolean(),
+  /** ISO 8601 */
+  expiresAt: t.Nullable(t.String()),
+  tags: t.Array(TagItem),
   /** ISO 8601 */
   lastClickAt: t.Nullable(t.String()),
   /** ISO 8601 */

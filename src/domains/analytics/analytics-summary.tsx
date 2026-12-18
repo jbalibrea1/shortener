@@ -1,6 +1,7 @@
-import { MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
+import { DownloadIcon, MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
 import { lazy, type ReactNode, Suspense } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardAction,
@@ -13,6 +14,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import type { AnalyticsSummary as AnalyticsSummaryData } from '@/domains/analytics/analytics.queries';
 import type { LinkDimension } from '@/domains/analytics/dimensions.shared';
+import { downloadAnalyticsCsv } from '@/domains/analytics/export-csv';
 import { TopList } from '@/domains/analytics/top-list';
 import { formatDay, formatNumber, formatTrend } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -20,6 +22,7 @@ import { cn } from '@/lib/utils';
 // Recharts is the heaviest dependency of the app: keep it out of the route chunk too, so the
 // metric cards render while the chart code is still downloading.
 const ClicksChart = lazy(() => import('@/domains/analytics/clicks-chart'));
+const HourlyChart = lazy(() => import('@/domains/analytics/hourly-chart'));
 
 const BREAKDOWN_ORDER: LinkDimension[] = ['country', 'referrer', 'browser', 'os', 'device'];
 
@@ -31,6 +34,8 @@ type AnalyticsSummaryProps = {
   data: AnalyticsSummaryData;
   /** Extra metric card (e.g. number of links in the overview). Replaces "Mejor día". */
   extraStat?: Stat;
+  /** When set, shows an "Exportar CSV" button on the daily clicks card. */
+  exportFilename?: string;
   /** True while a new range is loading (previous data is kept on screen). */
   isRefreshing?: boolean;
 };
@@ -91,10 +96,21 @@ function trendHeadline(trend: number | null): string {
   return 'Igual que el periodo anterior';
 }
 
-export function AnalyticsSummary({ data, extraStat, isRefreshing = false }: AnalyticsSummaryProps) {
+export function AnalyticsSummary({
+  data,
+  extraStat,
+  exportFilename,
+  isRefreshing = false,
+}: AnalyticsSummaryProps) {
   const rangeLabel = `${formatDay(data.range.from)} – ${formatDay(data.range.to)}`;
   const average = data.range.days > 0 ? data.totalClicks / data.range.days : 0;
+  const uniqueRate =
+    data.totalClicks > 0 ? Math.round((data.uniqueVisitors / data.totalClicks) * 100) : 0;
   const peak = data.series.reduce<(typeof data.series)[number] | null>(
+    (best, point) => (point.clicks > (best?.clicks ?? 0) ? point : best),
+    null,
+  );
+  const peakHour = data.hourly.reduce<(typeof data.hourly)[number] | null>(
     (best, point) => (point.clicks > (best?.clicks ?? 0) ? point : best),
     null,
   );
@@ -122,13 +138,20 @@ export function AnalyticsSummary({ data, extraStat, isRefreshing = false }: Anal
           value={formatNumber(data.totalClicks)}
           badge={<TrendBadge trend={data.trend} />}
           headline={trendHeadline(data.trend)}
-          detail={rangeLabel}
+          detail={`${averageFormat.format(average)}/día · ${rangeLabel}`}
         />
         <StatCard
-          label="Media diaria"
-          value={averageFormat.format(average)}
-          headline="Clics por día"
-          detail={`Promedio de ${data.range.days} días`}
+          label="Visitantes únicos"
+          value={formatNumber(data.uniqueVisitors)}
+          badge={
+            data.totalClicks > 0 ? (
+              <Badge variant="outline" className="tabular-nums">
+                {uniqueRate} %
+              </Badge>
+            ) : undefined
+          }
+          headline="Visitantes distintos"
+          detail={`Últimos ${data.range.days} días`}
         />
         {extraStat ? (
           <>
@@ -161,10 +184,41 @@ export function AnalyticsSummary({ data, extraStat, isRefreshing = false }: Anal
           <CardDescription>
             {rangeLabel} <span className="text-muted-foreground/80">· UTC</span>
           </CardDescription>
+          {exportFilename && (
+            <CardAction>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => downloadAnalyticsCsv(data, exportFilename)}
+              >
+                <DownloadIcon aria-hidden="true" data-icon="inline-start" />
+                Exportar CSV
+              </Button>
+            </CardAction>
+          )}
         </CardHeader>
         <CardContent className="px-2 sm:px-6">
           <Suspense fallback={<Skeleton className="h-64 w-full rounded-lg" />}>
             <ClicksChart series={data.series} />
+          </Suspense>
+        </CardContent>
+      </Card>
+
+      <Card className="@container/card">
+        <CardHeader>
+          <CardTitle>
+            <h2>Actividad por hora</h2>
+          </CardTitle>
+          <CardDescription>
+            {peakHour
+              ? `Hora pico: ${String(peakHour.hour).padStart(2, '0')}:00 UTC (${formatNumber(peakHour.clicks)} clics)`
+              : 'Sin clics en este periodo'}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="px-2 sm:px-6">
+          <Suspense fallback={<Skeleton className="h-52 w-full rounded-lg" />}>
+            <HourlyChart hourly={data.hourly} />
           </Suspense>
         </CardContent>
       </Card>
@@ -181,6 +235,7 @@ export function AnalyticsSummary({ data, extraStat, isRefreshing = false }: Anal
             totalClicks={data.totalClicks}
           />
         ))}
+        <TopList title="Ciudades" entries={data.topCities} totalClicks={data.totalClicks} />
       </section>
     </div>
   );
