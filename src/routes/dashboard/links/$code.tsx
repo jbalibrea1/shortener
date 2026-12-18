@@ -30,7 +30,13 @@ import { type LinkItem, linkQueryOptions, useDeleteLink } from '@/domains/links/
 import { TagBadge } from '@/domains/links/tag-badge';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
-import { displayHost, displayShortUrl, formatDate, formatDateTime } from '@/lib/format';
+import {
+  displayHost,
+  displayShortUrl,
+  formatDate,
+  formatDateTime,
+  formatNumber,
+} from '@/lib/format';
 
 export const Route = createFileRoute('/dashboard/links/$code')({
   validateSearch: validateRangeSearch,
@@ -86,6 +92,7 @@ function LinkHeader({ link }: { link: LinkItem }) {
     });
 
   const isExpired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
+  const isExhausted = link.maxClicks !== null && link.totalClicks >= link.maxClicks;
 
   return (
     <PageHeader
@@ -107,6 +114,11 @@ function LinkHeader({ link }: { link: LinkItem }) {
           {isExpired && (
             <Badge variant="destructive" className="text-xs">
               Caducado
+            </Badge>
+          )}
+          {isExhausted && (
+            <Badge variant="destructive" className="text-xs">
+              Agotado
             </Badge>
           )}
         </span>
@@ -158,6 +170,12 @@ function LinkHeader({ link }: { link: LinkItem }) {
                 <CalendarIcon className="size-3.5" aria-hidden="true" />
                 {isExpired ? 'Caducó' : 'Caduca'} el{' '}
                 <time dateTime={link.expiresAt}>{formatDateTime(link.expiresAt)}</time>
+              </span>
+            )}
+            {link.maxClicks !== null && (
+              <span className="inline-flex items-center gap-1.5">
+                <MousePointerClickIcon className="size-3.5" aria-hidden="true" />
+                Límite: {formatNumber(link.maxClicks)} clics
               </span>
             )}
             {link.lastClickAt && (

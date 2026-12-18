@@ -12,6 +12,7 @@ import {
   GONE_CACHE_MARKER,
   type LinkTarget,
   linkCacheKey,
+  linkHitsKey,
   NEGATIVE_CACHE_MARKER,
   NEGATIVE_CACHE_TTL_SECONDS,
   type RedirectDeps,
@@ -36,6 +37,8 @@ async function findLinkTarget(code: string): Promise<LinkTarget | null> {
       url: links.url,
       isActive: links.isActive,
       expiresAt: links.expiresAt,
+      maxClicks: links.maxClicks,
+      totalClicks: links.totalClicks,
     })
     .from(links)
     .where(eq(links.code, code))
@@ -46,7 +49,41 @@ async function findLinkTarget(code: string): Promise<LinkTarget | null> {
     url: row.url,
     isActive: row.isActive,
     expiresAtMs: row.expiresAt?.getTime() ?? null,
+    maxClicks: row.maxClicks,
+    totalClicks: row.totalClicks,
   };
+}
+
+const HITS_TTL_SECONDS = 90 * 24 * 60 * 60;
+// KEYS[1] hits; ARGV: max, seed (when the key is missing), consume (1/0), ttl. 1 = allowed.
+const CLAIM_CLICK_SCRIPT = `
+local n = tonumber(redis.call('GET', KEYS[1]))
+if n == nil then n = tonumber(ARGV[2]) end
+if n >= tonumber(ARGV[1]) then return 0 end
+if ARGV[3] == '1' then redis.call('SET', KEYS[1], n + 1, 'EX', ARGV[4]) end
+return 1
+`;
+
+async function claimClick(code: string, link: LinkTarget, consume: boolean): Promise<boolean> {
+  try {
+    const reply: unknown = await withTimeout(
+      redis.send('EVAL', [
+        CLAIM_CLICK_SCRIPT,
+        '1',
+        linkHitsKey(code),
+        String(link.maxClicks ?? 0),
+        String(link.totalClicks ?? 0),
+        consume ? '1' : '0',
+        String(HITS_TTL_SECONDS),
+      ]),
+      REDIS_REQUEST_TIMEOUT_MS,
+      'redis click limit',
+    );
+    return Number(reply) !== 0;
+  } catch (err) {
+    log.warn('Click limit check failed, allowing', { err });
+    return true;
+  }
 }
 
 function publishClick(event: ClickEvent): void {
@@ -89,6 +126,7 @@ export const redirectDeps: RedirectDeps = {
   },
   findLink: findLinkTarget,
   publishClick,
+  claimClick,
   isBot: (userAgent) => isbot(userAgent),
   onError: (message, err) => log.warn(message, { err }),
 };
@@ -120,7 +158,7 @@ export async function markLinkGoneCache(code: string): Promise<void> {
 /** Called after creating or reactivating a link, in case its code was negative/gone-cached. */
 export async function clearLinkCache(code: string): Promise<void> {
   try {
-    await redis.del(linkCacheKey(code));
+    await redis.del(linkCacheKey(code), linkHitsKey(code));
   } catch (err) {
     log.warn('Failed to clear link cache', { err });
   }

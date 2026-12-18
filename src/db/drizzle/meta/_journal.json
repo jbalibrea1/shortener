@@ -29,6 +29,13 @@
       "when": 1797611749118,
       "tag": "0003_link-metadata-status",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797612089263,
+      "tag": "0004_link-max-clicks",
+      "breakpoints": true
     }
   ]
 }

@@ -38,7 +38,8 @@ const shortLinkClass =
 function LinkStatusAndTags({ link }: { link: LinkItem }) {
   const [now] = useState(() => Date.now());
   const isExpired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
-  if (link.isActive && !isExpired && link.tags.length === 0) return null;
+  const isExhausted = link.maxClicks !== null && link.totalClicks >= link.maxClicks;
+  if (link.isActive && !isExpired && !isExhausted && link.tags.length === 0) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1.5">
       {!link.isActive && (
@@ -49,6 +50,11 @@ function LinkStatusAndTags({ link }: { link: LinkItem }) {
       {isExpired && (
         <Badge variant="destructive" className="text-xs">
           Caducado
+        </Badge>
+      )}
+      {isExhausted && (
+        <Badge variant="destructive" className="text-xs">
+          Agotado
         </Badge>
       )}
       {link.tags.map((tag) => (

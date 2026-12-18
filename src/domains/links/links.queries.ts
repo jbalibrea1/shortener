@@ -32,12 +32,14 @@ async function createLink(input: {
   url: string;
   customCode?: string;
   expiresAt?: string | null;
+  maxClicks?: number;
   tagIds?: string[];
 }) {
   const { data, error } = await api.api.links.post({
     url: input.url,
     ...(input.customCode ? { customCode: input.customCode } : {}),
     ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    ...(input.maxClicks ? { maxClicks: input.maxClicks } : {}),
     ...(input.tagIds?.length ? { tagIds: input.tagIds } : {}),
   });
   if (error) throw new ApiError(error.status, error.value);
@@ -50,6 +52,7 @@ async function updateLink(input: {
   title?: string | null;
   isActive?: boolean;
   expiresAt?: string | null;
+  maxClicks?: number | null;
   tagIds?: string[];
 }) {
   const { data, error } = await api.api.links({ code: input.code }).patch({
@@ -57,6 +60,7 @@ async function updateLink(input: {
     ...(input.title !== undefined ? { title: input.title } : {}),
     ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
     ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+    ...(input.maxClicks !== undefined ? { maxClicks: input.maxClicks } : {}),
     ...(input.tagIds !== undefined ? { tagIds: input.tagIds } : {}),
   });
   if (error) throw new ApiError(error.status, error.value);

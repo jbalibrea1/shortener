@@ -21,6 +21,7 @@ import {
   normalizeUrlInput,
 } from '@/domains/links/link-form.schema';
 import { type LinkItem, useUpdateLink } from '@/domains/links/links.queries';
+import { parseMaxClicksInput } from '@/domains/links/max-clicks.shared';
 import { TagSelector } from '@/domains/links/tag-selector';
 import { isApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
@@ -53,6 +54,7 @@ export function EditLinkDialog({
   const updateLink = useUpdateLink();
   const [isActive, setIsActive] = useState(link.isActive);
   const [expiresLocal, setExpiresLocal] = useState(() => toLocalDateTimeInput(link.expiresAt));
+  const [maxClicksText, setMaxClicksText] = useState(() => link.maxClicks?.toString() ?? '');
   const [tagIds, setTagIds] = useState<string[]>(() => link.tags.map((tag) => tag.id));
 
   const {
@@ -69,6 +71,7 @@ export function EditLinkDialog({
   const syncExtraFields = () => {
     setIsActive(link.isActive);
     setExpiresLocal(toLocalDateTimeInput(link.expiresAt));
+    setMaxClicksText(link.maxClicks?.toString() ?? '');
     setTagIds(link.tags.map((tag) => tag.id));
   };
 
@@ -81,6 +84,11 @@ export function EditLinkDialog({
   };
 
   const onSubmit = handleSubmit(async ({ url, title }) => {
+    const maxClicks = parseMaxClicksInput(maxClicksText);
+    if (maxClicks === undefined) {
+      toast.error('El límite de clics debe ser un número entero mayor que 0.');
+      return;
+    }
     try {
       await updateLink.mutateAsync({
         code: link.code,
@@ -88,6 +96,8 @@ export function EditLinkDialog({
         title: title.trim() || null,
         isActive,
         expiresAt: expiresLocal ? new Date(expiresLocal).toISOString() : null,
+        // Only when changed: any update of the limit resets its Redis counter.
+        ...(maxClicks !== link.maxClicks ? { maxClicks } : {}),
         tagIds,
       });
       toast.success('Enlace actualizado');
@@ -161,6 +171,20 @@ export function EditLinkDialog({
                 </Button>
               )}
             </div>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={`edit-max-clicks-${link.code}`}>
+              Límite de clics (opcional)
+            </FieldLabel>
+            <Input
+              id={`edit-max-clicks-${link.code}`}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              placeholder="Sin límite"
+              value={maxClicksText}
+              onChange={(event) => setMaxClicksText(event.target.value)}
+            />
           </Field>
           <Field>
             <FieldLabel>Etiquetas</FieldLabel>

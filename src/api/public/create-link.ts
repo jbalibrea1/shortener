@@ -17,6 +17,7 @@ export const createLinkRoute = new Elysia()
         userId: user?.id ?? null,
         customCode: body.customCode,
         expiresAt: body.expiresAt,
+        maxClicks: body.maxClicks,
         tagIds: body.tagIds,
       });
       if (!result.ok) {
