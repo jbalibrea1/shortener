@@ -221,7 +221,11 @@ function LinkDetailPage() {
           <QueryError error={analytics.error} onRetry={() => void analytics.refetch()} />
         )
       ) : (
-        <AnalyticsSummary data={analytics.data} isRefreshing={analytics.isPlaceholderData} />
+        <AnalyticsSummary
+          data={analytics.data}
+          exportFilename={`enlace-${code}-${days}d.csv`}
+          isRefreshing={analytics.isPlaceholderData}
+        />
       )}
     </>
   );

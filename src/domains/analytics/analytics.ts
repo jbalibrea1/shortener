@@ -1,4 +1,4 @@
-import type { DailyPoint, TopBreakdown } from '@/domains/analytics/analytics.schema';
+import type { DailyPoint, HourlyPoint, TopBreakdown } from '@/domains/analytics/analytics.schema';
 import type { LinkDimension } from '@/domains/analytics/dimensions.shared';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -31,12 +31,27 @@ export function dayRange(days: number, now: Date = new Date()): DayRange {
 export function fillDailySeries(
   rows: readonly { day: string; clicks: number }[],
   range: Pick<DayRange, 'from' | 'days'>,
+  uniqueRows: readonly { day: string; uniqueVisitors: number }[] = [],
 ): DailyPoint[] {
   const byDay = new Map(rows.map((row) => [row.day, row.clicks]));
+  const uniqueByDay = new Map(uniqueRows.map((row) => [row.day, row.uniqueVisitors]));
   return Array.from({ length: range.days }, (_, index) => {
     const day = addDays(range.from, index);
-    return { day, clicks: byDay.get(day) ?? 0 };
+    return {
+      day,
+      clicks: byDay.get(day) ?? 0,
+      uniqueVisitors: uniqueByDay.get(day) ?? 0,
+    };
   });
+}
+
+/** Zero-filled 24-hour UTC distribution (0..23). */
+export function fillHourlySeries(rows: readonly { hour: number; clicks: number }[]): HourlyPoint[] {
+  const byHour = new Map(rows.map((row) => [row.hour, row.clicks]));
+  return Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    clicks: byHour.get(hour) ?? 0,
+  }));
 }
 
 export function sumClicksBetween(

@@ -17,6 +17,7 @@ import { overviewQueryOptions } from '@/domains/analytics/analytics.queries';
 import { DEFAULT_RANGE_DAYS, validateRangeSearch } from '@/domains/analytics/analytics-range';
 import { AnalyticsSummary, AnalyticsSummarySkeleton } from '@/domains/analytics/analytics-summary';
 import { RangeSelect } from '@/domains/analytics/range-select';
+import { TopLinksCard } from '@/domains/analytics/top-links-card';
 import { CreateLinkDialog } from '@/domains/links/create-link-dialog';
 
 export const Route = createFileRoute('/dashboard/')({
@@ -84,8 +85,10 @@ function DashboardOverviewPage() {
           <AnalyticsSummary
             data={overview.data}
             isRefreshing={overview.isPlaceholderData}
+            exportFilename={`resumen-${days}d.csv`}
             extraStat={{ label: 'Enlaces', value: overview.data.links, hint: 'Enlaces activos' }}
           />
+          <TopLinksCard links={overview.data.topLinks} totalClicks={overview.data.totalClicks} />
           <div className="flex justify-center sm:justify-end">
             <Button variant="outline" asChild>
               <Link to="/dashboard/links">

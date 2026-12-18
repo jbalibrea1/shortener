@@ -5,13 +5,14 @@ import type { LinkDimension } from '@/domains/analytics/dimensions.shared';
 import { formatNumber } from '@/lib/format';
 
 type TopListProps = {
-  dimension: LinkDimension;
+  dimension?: LinkDimension;
+  title?: string;
   entries: TopBreakdown[LinkDimension];
   totalClicks: number;
 };
 
-export function TopList({ dimension, entries, totalClicks }: TopListProps) {
-  const title = DIMENSION_TITLES[dimension];
+export function TopList({ dimension, title: titleProp, entries, totalClicks }: TopListProps) {
+  const title = titleProp ?? (dimension ? DIMENSION_TITLES[dimension] : '');
 
   return (
     <Card className="gap-4">
@@ -32,7 +33,7 @@ export function TopList({ dimension, entries, totalClicks }: TopListProps) {
           <ol className="flex flex-col gap-1" aria-label={title}>
             {entries.map((entry) => {
               const share = totalClicks > 0 ? Math.round((entry.clicks / totalClicks) * 100) : 0;
-              const label = dimensionLabel(dimension, entry.value);
+              const label = dimension ? dimensionLabel(dimension, entry.value) : entry.value;
               return (
                 <li
                   key={entry.value}
