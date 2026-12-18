@@ -257,4 +257,4 @@ jobs:
             echo "==> Deployed $IMAGE_TAG ($current_sha)"
 
       - name: Smoke test
-        run: curl -fsS -o /dev/null --max-time 10 --retry 12 --retry-delay 5 https://sh.jbalibrea.dev/health
+        run: curl -fsS -o /dev/null --max-time 10 --retry 12 --retry-delay 5 --retry-all-errors https://sh.jbalibrea.dev/health
