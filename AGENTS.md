@@ -57,7 +57,7 @@ Dockerfile            # Multi-stage: runner (app + worker) and slim migrate (dri
 docker-compose.yml    # Production (VPS, Traefik, GHCR images): app, worker, postgres, redis, pg-backup, migrate (profile)
 docker-compose.build.yml # Override to build those images locally instead of pulling them
 docker-compose.dev.yml # Dev dependencies only (Postgres + Redis)
-.github/workflows/    # ci.yml (quality gate), deploy.yml (CI green on main -> GHCR -> VPS, never migrates)
+.github/workflows/    # ci.yml (quality gate), deploy.yml (CI green on main -> GHCR -> VPS, auto-backup & migrate)
 ```
 
 ### Domain File Conventions
@@ -116,9 +116,9 @@ bun test tests/unit/env.test.ts                       # A single file
 # Integration (writes test users/links: dev or disposable DB only, migrations applied)
 INTEGRATION_DATABASE_URL=postgres://... INTEGRATION_REDIS_URL=redis://... bun run test:integration
 
-# Production (see README.md "Deploy to the VPS"): deploy.yml pulls and recreates shortener-app/worker
-# after CI passes on main, tags them :deployed, rolls back if unhealthy; stops if migrations are pending.
-# On the VPS, with the <sha> the guard prints:
+# Production (see README.md "Deploy to the VPS"): deploy.yml backs up Postgres, applies pending
+# migrations, pulls/recreates shortener-app/worker, tags :deployed, rolls back if unhealthy, and
+# runs a smoke test against /health. Manual migrate (if needed):
 SHORTENER_MIGRATE_IMAGE=ghcr.io/jbalibrea1/shortener-migrate:<sha> docker compose --profile migrate run --rm migrate   # USER ONLY
 # Local prod-like stack built from the checkout:
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
