@@ -22,6 +22,7 @@ import { DEFAULT_RANGE_DAYS, validateRangeSearch } from '@/domains/analytics/ana
 import { AnalyticsSummary, AnalyticsSummarySkeleton } from '@/domains/analytics/analytics-summary';
 import { RangeSelect } from '@/domains/analytics/range-select';
 import { DeleteLinkButton } from '@/domains/links/delete-link-button';
+import { EditLinkDialog } from '@/domains/links/edit-link-dialog';
 import { LinkQrDialog } from '@/domains/links/link-qr-dialog';
 import { PendingTitle, useAwaitingMetadata } from '@/domains/links/link-title';
 import { type LinkItem, linkQueryOptions, useDeleteLink } from '@/domains/links/links.queries';
@@ -128,6 +129,7 @@ function LinkHeader({ link }: { link: LinkItem }) {
       }
       actions={
         <>
+          <EditLinkDialog link={link} showTrigger />
           <LinkQrDialog shortUrl={link.shortUrl} code={link.code} showLabel />
           <Button variant="outline" asChild>
             <a href={link.shortUrl} target="_blank" rel="noopener noreferrer">

@@ -11,9 +11,19 @@ export const LinkCodeParams = t.Object({
 
 export const CreateLinkBody = t.Object({
   url: t.String({ minLength: 1, maxLength: MAX_URL_LENGTH }),
+  customCode: t.Optional(
+    t.String({ minLength: 4, maxLength: 16, pattern: `^${SHORT_CODE_PATTERN}$` }),
+  ),
 });
 
 export type CreateLinkBody = Static<typeof CreateLinkBody>;
+
+export const UpdateLinkBody = t.Object({
+  url: t.Optional(t.String({ minLength: 1, maxLength: MAX_URL_LENGTH })),
+  title: t.Optional(t.Nullable(t.String({ maxLength: 200 }))),
+});
+
+export type UpdateLinkBody = Static<typeof UpdateLinkBody>;
 
 const Cursor = t.String({ minLength: 1, maxLength: 200 });
 const PageSize = t.Integer({ minimum: 1, maximum: MAX_PAGE_SIZE, default: DEFAULT_PAGE_SIZE });

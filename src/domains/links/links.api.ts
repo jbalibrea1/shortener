@@ -1,7 +1,7 @@
 import { and, desc, eq, ilike, or, type SQL, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { type Link, links, user } from '@/db/schema';
-import { generateLinkCode } from '@/domains/links/link-code';
+import { generateLinkCode, isValidLinkCode } from '@/domains/links/link-code';
 import {
   decodeClicksCursor,
   decodeLinkCursor,
@@ -15,6 +15,7 @@ import type {
   LinkItem,
   LinkPage,
   ListLinksQuery,
+  UpdateLinkBody,
 } from '@/domains/links/links.schema';
 import { DEFAULT_PAGE_SIZE } from '@/domains/links/links.schema';
 import { fetchPageMetadata } from '@/domains/links/metadata';
@@ -50,15 +51,36 @@ export function toLinkItem(row: Link): LinkItem {
   };
 }
 
-export type CreateLinkResult = { ok: true; link: LinkItem } | { ok: false; reason: UrlRejection };
+export type CreateLinkResult =
+  | { ok: true; link: LinkItem }
+  | { ok: false; kind: 'invalid_url'; reason: UrlRejection }
+  | { ok: false; kind: 'invalid_code' | 'code_taken' | 'auth_required' };
 
-/** Creates a link for `userId` (null = anonymous). Code collisions are retried, nothing else. */
+/** Creates a link for `userId` (null = anonymous). Custom codes require authentication. */
 export async function createLink(input: {
   url: string;
   userId: string | null;
+  customCode?: string;
 }): Promise<CreateLinkResult> {
   const check = checkDestinationUrl(input.url, { blockedHosts: OWN_HOSTS });
-  if (!check.ok) return check;
+  if (!check.ok) return { ok: false, kind: 'invalid_url', reason: check.reason };
+
+  const customCode = input.customCode?.trim();
+  if (customCode) {
+    if (input.userId === null) return { ok: false, kind: 'auth_required' };
+    if (!isValidLinkCode(customCode)) return { ok: false, kind: 'invalid_code' };
+
+    const [row] = await db
+      .insert(links)
+      .values({ code: customCode, url: check.url, userId: input.userId })
+      .onConflictDoNothing({ target: links.code })
+      .returning();
+
+    if (!row) return { ok: false, kind: 'code_taken' };
+    enqueueMetadataJob(row.id, row.url);
+    await clearLinkCache(row.code);
+    return { ok: true, link: toLinkItem(row) };
+  }
 
   for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
     const [row] = await db
@@ -76,6 +98,50 @@ export async function createLink(input: {
   }
 
   throw new Error(`Could not allocate a unique link code after ${MAX_CODE_ATTEMPTS} attempts`);
+}
+
+export type UpdateLinkResult =
+  | { ok: true; link: LinkItem }
+  | { ok: false; kind: 'not_found' }
+  | { ok: false; kind: 'invalid_url'; reason: UrlRejection };
+
+export async function updateUserLink(
+  userId: string,
+  code: string,
+  patch: UpdateLinkBody,
+): Promise<UpdateLinkResult> {
+  const updates: { url?: string; title?: string | null } = {};
+
+  if (patch.url !== undefined) {
+    const check = checkDestinationUrl(patch.url, { blockedHosts: OWN_HOSTS });
+    if (!check.ok) return { ok: false, kind: 'invalid_url', reason: check.reason };
+    updates.url = check.url;
+  }
+
+  if (patch.title !== undefined) {
+    const trimmed = patch.title?.trim() ?? '';
+    updates.title = trimmed.length > 0 ? trimmed : null;
+  }
+
+  if (updates.url === undefined && updates.title === undefined) {
+    const existing = await getUserLink(userId, code);
+    return existing ? { ok: true, link: existing } : { ok: false, kind: 'not_found' };
+  }
+
+  const [row] = await db
+    .update(links)
+    .set(updates)
+    .where(and(eq(links.code, code), eq(links.userId, userId)))
+    .returning();
+
+  if (!row) return { ok: false, kind: 'not_found' };
+
+  if (updates.url !== undefined) {
+    await clearLinkCache(row.code);
+    if (updates.title === undefined) enqueueMetadataJob(row.id, row.url);
+  }
+
+  return { ok: true, link: toLinkItem(row) };
 }
 
 /** Row-value comparison so Postgres can walk the (…, created_at desc, id desc) index directly. */

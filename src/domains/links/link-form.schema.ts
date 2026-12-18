@@ -8,9 +8,24 @@ export const CreateLinkFormSchema = Type.Object({
     pattern: '\\S',
     errorMessage: 'Introduce la URL que quieres acortar.',
   }),
+  customCode: Type.Optional(Type.String()),
 });
 
 export type CreateLinkFormValues = Static<typeof CreateLinkFormSchema>;
+
+export const EditLinkFormSchema = Type.Object({
+  url: Type.String({
+    minLength: 1,
+    pattern: '\\S',
+    errorMessage: 'Introduce la URL de destino.',
+  }),
+  title: Type.String({
+    maxLength: 200,
+    errorMessage: 'El título no puede superar los 200 caracteres.',
+  }),
+});
+
+export type EditLinkFormValues = Static<typeof EditLinkFormSchema>;
 
 const HAS_SCHEME = /^[a-z][a-z\d+.-]*:\/\//i;
 

@@ -27,8 +27,20 @@ const PAGE_SIZE = 20;
 // Cursor of the first page: none. Kept as '' (not null) so TanStack infers `string` page params.
 const FIRST_PAGE = '';
 
-async function createLink(url: string) {
-  const { data, error } = await api.api.links.post({ url });
+async function createLink(input: { url: string; customCode?: string }) {
+  const { data, error } = await api.api.links.post({
+    url: input.url,
+    ...(input.customCode ? { customCode: input.customCode } : {}),
+  });
+  if (error) throw new ApiError(error.status, error.value);
+  return data;
+}
+
+async function updateLink(input: { code: string; url?: string; title?: string | null }) {
+  const { data, error } = await api.api.links({ code: input.code }).patch({
+    ...(input.url !== undefined ? { url: input.url } : {}),
+    ...(input.title !== undefined ? { title: input.title } : {}),
+  });
   if (error) throw new ApiError(error.status, error.value);
   return data;
 }
@@ -130,6 +142,19 @@ export function useCreateLink() {
       // An admin's new link also shows up in the admin list.
       void queryClient.invalidateQueries({ queryKey: ['admin', 'links'] });
       void queryClient.invalidateQueries({ queryKey: analyticsKeys.overviewAll() });
+    },
+  });
+}
+
+export function useUpdateLink() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: updateLink,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(linkKeys.detail(updated.code), updated);
+      void queryClient.invalidateQueries({ queryKey: linkKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'links'] });
     },
   });
 }

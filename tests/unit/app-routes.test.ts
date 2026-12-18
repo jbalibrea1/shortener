@@ -151,6 +151,17 @@ describe('origin check', () => {
     const res = await postLink('{"url":', { origin: 'http://localhost:5173' });
     expect(res.status).toBe(400);
   });
+  test('POST /api/links rejects anonymous customCode with 401 and invalid customCode with 400', async () => {
+    const unauth = await postLink(
+      JSON.stringify({ url: 'https://example.com', customCode: 'my-alias' }),
+    );
+    expect(unauth.status).toBe(401);
+
+    const invalid = await postLink(
+      JSON.stringify({ url: 'https://example.com', customCode: 'bad' }),
+    );
+    expect(invalid.status).toBe(400);
+  });
 });
 
 describe('auth providers', () => {

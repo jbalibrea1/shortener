@@ -12,13 +12,29 @@ export const createLinkRoute = new Elysia()
   .post(
     '/links',
     async ({ body, user, status }) => {
-      const result = await createLink({ url: body.url, userId: user?.id ?? null });
+      const result = await createLink({
+        url: body.url,
+        userId: user?.id ?? null,
+        customCode: body.customCode,
+      });
       if (!result.ok) {
-        return status(400, {
-          error: URL_REJECTION_MESSAGES[result.reason],
-          code: 'INVALID_URL' as const,
-          reason: result.reason,
-        });
+        if (result.kind === 'invalid_url') {
+          return status(400, {
+            error: URL_REJECTION_MESSAGES[result.reason],
+            code: 'INVALID_URL' as const,
+            reason: result.reason,
+          });
+        }
+        if (result.kind === 'auth_required') {
+          return status(401, {
+            error: 'Authentication required for custom aliases',
+            code: 'UNAUTHORIZED',
+          });
+        }
+        if (result.kind === 'code_taken') {
+          return status(409, { error: 'Alias already in use', code: 'CODE_TAKEN' });
+        }
+        return status(400, { error: 'Invalid or reserved alias', code: 'INVALID_CODE' });
       }
       return status(201, result.link);
     },
@@ -28,7 +44,9 @@ export const createLinkRoute = new Elysia()
       body: CreateLinkBody,
       response: {
         201: LinkItem,
-        400: t.Union([InvalidUrlBody, ValidationErrorBody]),
+        400: t.Union([InvalidUrlBody, ValidationErrorBody, ErrorBody]),
+        401: ErrorBody,
+        409: ErrorBody,
         429: ErrorBody,
       },
     },

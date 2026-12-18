@@ -76,7 +76,7 @@ export function CreateLinkDialog({
             </DialogFooter>
           </>
         ) : (
-          <CreateLinkForm onCreated={setCreated} autoFocus />
+          <CreateLinkForm onCreated={setCreated} allowCustomCode autoFocus />
         )}
       </DialogContent>
     </Dialog>
